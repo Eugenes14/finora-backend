@@ -1,114 +1,133 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Finora API (Backend)
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Backend Finora berbasis **NestJS 12 + TypeScript + PostgreSQL** sesuai `FSD-FINORA-001 v1.0`. Kontrak data, enum, label, dan pesan error diselaraskan dengan referensi frontend `finora-frontend`.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+Cakupan yang sudah diimplementasikan:
 
-## Description
+- **Modul 1 — Akun & Profil**: registrasi, login, logout, profil (`GET/PATCH /api/auth/me`), ganti kata sandi (mencabut sesi lain), daftar/cabut sesi aktif, audit log keamanan, preferensi (zona waktu, tema, notifikasi, ringkasan, pengingat tagihan), cloud sync timestamp, ekspor data JSON, dan hapus akun.
+- **Modul 2 — Multi-Akun & Transaksi**: daftar provider, koneksi akun (simulasi sandbox `pending → connected / needs_reauth / error / disconnected`), sinkronisasi idempoten dengan deduplikasi `provider_txn_id`, riwayat sinkronisasi, reauthorize, disconnect, transaksi manual (income/expense/transfer internal) yang menyesuaikan saldo akun, daftar/detail/filter/paginasi transaksi, serta koreksi kategori/deskripsi dengan jejak audit.
+- Skema database juga sudah menyiapkan tabel modul berikutnya (`budgets`, `savings_goals`, `recurring_bills`, `bill_payments`, `notifications`, `reports`).
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+## Prasyarat
 
-## Project setup
+- Node.js 20+ (disarankan 24; proyek memakai NestJS 12 yang ESM-first).
+- PostgreSQL berjalan di `localhost:5432` (mis. PostgreSQL di Laragon).
+- Redis belum dipakai pada Modul 1–2.
+
+## Setup lokal
+
+1. Install dependency:
+
+   ```bash
+   npm install
+   ```
+
+2. Buat database (jika belum ada):
+
+   ```bash
+   psql -U postgres -h localhost -p 5432 -d postgres -c "CREATE DATABASE finora;"
+   psql -U postgres -h localhost -p 5432 -d postgres -c "CREATE DATABASE finora_test;"
+   ```
+
+3. Salin `.env.example` menjadi `.env`, lalu sesuaikan:
+
+   ```env
+   DATABASE_URL=postgresql://postgres:postgres@localhost:5432/finora
+   PORT=4000
+   FRONTEND_ORIGIN=http://localhost:3000
+   NODE_ENV=development
+   ```
+
+4. Terapkan skema (idempotent, aman dijalankan ulang; membuat tabel + seed kategori sistem):
+
+   ```bash
+   npm run migrate
+   ```
+
+   Untuk database test e2e:
+
+   ```bash
+   # Git Bash
+   DATABASE_URL=postgresql://postgres:postgres@localhost:5432/finora_test npm run migrate
+
+   # PowerShell
+   $env:DATABASE_URL="postgresql://postgres:postgres@localhost:5432/finora_test"; npm run migrate
+   ```
+
+5. Jalankan API:
+
+   ```bash
+   npm run start:dev      # watch mode
+   # atau
+   npm run build && npm run start:prod
+   ```
+
+   API berjalan di `http://localhost:4000`. Cek kesehatan: `GET http://localhost:4000/health` → `{"status":"ok","database":"connected"}`.
+
+## Test & kualitas
 
 ```bash
-$ npm install
+npm run lint
+npm run build
+npm test          # unit test
+npm run test:e2e  # butuh PostgreSQL database finora_test
 ```
 
-## Compile and run the project
+- Unit test memakai Jest mode ESM (`--experimental-vm-modules`) karena NestJS 12 murni ESM.
+- E2E test membaca `test/setup-env.ts` (default `finora_test`) dan mereset tabel di antara test.
 
-```bash
-# development
-$ npm run start
+## Endpoint utama
 
-# watch mode
-$ npm run start:dev
+Semua endpoint privat memakai cookie sesi `finora_session` (`HttpOnly`, `SameSite=Lax`, `Secure` saat `NODE_ENV=production`) dan memfilter data berdasarkan pemilik (`user_id`).
 
-# production mode
-$ npm run start:prod
-```
+### Autentikasi & Profil (Modul 1)
 
-## Run tests
+| Method | Path | Fungsi |
+| --- | --- | --- |
+| POST | `/api/auth/register` | Registrasi + buat sesi |
+| POST | `/api/auth/login` | Login + buat sesi |
+| POST | `/api/auth/logout` | Logout & hapus sesi |
+| GET | `/api/auth/me` | Profil pengguna aktif |
+| PATCH | `/api/auth/me` | Ubah nama tampilan |
+| PATCH | `/api/auth/password` | Ganti kata sandi (sesi lain dicabut) |
+| GET | `/api/auth/sessions` | Daftar sesi aktif |
+| DELETE | `/api/auth/sessions/:sessionId` | Cabut sesi |
+| GET | `/api/auth/audit-log` | Aktivitas keamanan (20 terbaru) |
+| GET | `/api/preferences` | Preferensi pengguna |
+| PATCH | `/api/preferences` | Ubah preferensi |
+| POST | `/api/cloud-sync` | Perbarui `lastCloudSyncAt` |
+| GET | `/api/account/export` | Ekspor seluruh data pengguna (JSON) |
+| DELETE | `/api/account` | Hapus akun beserta seluruh datanya |
 
-```bash
-# unit tests
-$ npm run test
+### Multi-Akun & Transaksi (Modul 2)
 
-# e2e tests
-$ npm run test:e2e
+| Method | Path | Fungsi |
+| --- | --- | --- |
+| GET | `/api/providers` | Daftar provider bank/e-wallet |
+| GET | `/api/accounts` | Daftar akun terhubung |
+| POST | `/api/accounts` | Mulai koneksi akun (`pending`) |
+| POST | `/api/accounts/:accountId/complete` | Selesaikan otorisasi sandbox + sinkronisasi awal |
+| POST | `/api/accounts/:accountId/fail` | Catat kegagalan (`cancelled`, `expired`, `provider_error`) |
+| POST | `/api/accounts/:accountId/reauthorize` | Hubungkan ulang / sinkronkan ulang |
+| POST | `/api/accounts/:accountId/sync` | Sinkronisasi akun (idempoten) |
+| POST | `/api/accounts/sync-all` | Sinkronisasi semua akun `connected` |
+| POST | `/api/accounts/:accountId/disconnect` | Putuskan koneksi akun |
+| GET | `/api/sync-logs` | Riwayat sinkronisasi (`?accountId=`) |
+| GET | `/api/categories` | Kategori sistem |
+| GET | `/api/transactions` | Daftar/filter/paginasi transaksi |
+| GET | `/api/transactions/:transactionId` | Detail transaksi + audit |
+| GET | `/api/transactions/:transactionId/audits` | Jejak audit koreksi |
+| POST | `/api/transactions` | Catat transaksi manual / transfer internal |
+| PATCH | `/api/transactions/:transactionId` | Koreksi kategori/deskripsi (tercatat audit) |
 
-# test coverage
-$ npm run test:cov
-```
+Filter `GET /api/transactions`: `search`, `type`, `accountId` (uuid/`none`/`all`), `categoryId`, `from`, `to` (`YYYY-MM-DD`), `minAmount`, `maxAmount`, `limit` (1–100, default 20), `offset`. Batas tanggal mengikuti zona waktu preferensi pengguna (BR-05).
 
-## Deployment
+## Keamanan & catatan implementasi
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Observability
-
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observer](https://observer.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+- Password di-hash dengan `bcrypt` (cost 12). Token sesi acak 32 byte, hanya disimpan sebagai hash SHA-256 di database; cookie `HttpOnly`.
+- Validasi input server-side dengan `zod` dan pesan error berbahasa Indonesia; semua query finansial difilter `user_id` sehingga data lintas pengguna tidak terekspos (AT-07).
+- `helmet`, CORS dengan kredensial untuk `FRONTEND_ORIGIN`, batas body JSON 10kb, dan rate limit 10 percobaan/15 menit untuk register, login, dan ganti password.
+- Audit log mencatat aktivitas autentikasi, perubahan profil/kata sandi, pencabutan sesi, koneksi/pemutusan akun, koreksi transaksi, dan penghapusan akun.
+- `shortcut: provider bank/e-wallet masih simulasi sandbox deterministik (bukan integrasi API resmi), upgrade saat provider dan izin resmi ditetapkan.` Data provider yang sama diberikan untuk akun yang sama sehingga sinkronisasi ulang menguji deduplikasi tanpa duplikasi transaksi (AT-02).
+- `shortcut: frontend finora-frontend saat ini masih simulasi localStorage dan belum memanggil API ini; kredensial demo frontend belum di-seed di backend.` Saat dihubungkan, gunakan `credentials: "include"` dan `FRONTEND_ORIGIN=http://localhost:3000`.
+- Belum termasuk: verifikasi email, pemulihan password, integrasi provider nyata, serta modul Budget/Goals/Bills/Dashboard/Reports/Notifications (tabel database sudah disiapkan).
