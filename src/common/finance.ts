@@ -471,9 +471,16 @@ export function expenseBreakdown(
   const active = EXPENSE_CATEGORY_ORDER.map((categoryId) => ({
     categoryId,
     amount: sums.get(categoryId) ?? 0,
-  })).filter((item) => item.amount > 0);
-  const percentages = percentagesFor(active.map((item) => item.amount));
-  return active.map((item, index) => ({
+  }));
+  const extraIds = [...sums.keys()]
+    .filter((categoryId) => !EXPENSE_CATEGORY_ORDER.includes(categoryId as CategoryId))
+    .sort();
+  for (const categoryId of extraIds) {
+    active.push({ categoryId: categoryId as CategoryId, amount: sums.get(categoryId) ?? 0 });
+  }
+  const nonEmpty = active.filter((item) => item.amount > 0);
+  const percentages = percentagesFor(nonEmpty.map((item) => item.amount));
+  return nonEmpty.map((item, index) => ({
     ...item,
     percentage: percentages[index],
   }));

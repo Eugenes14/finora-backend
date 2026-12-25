@@ -51,5 +51,40 @@ export const updateTransactionSchema = z.object({
     .max(120, { message: descriptionMaxMessage }),
 });
 
+const categoryNameRequired = 'Nama kategori wajib diisi.';
+const categoryNameMax = 'Nama kategori maksimal 60 karakter.';
+const categoryTypeMessage = 'Tipe kategori tidak valid.';
+const categoryColorMessage = 'Warna kategori tidak valid.';
+const colorField = z
+  .string({ message: categoryColorMessage })
+  .regex(/^#[0-9a-fA-F]{6}$/, { message: categoryColorMessage });
+
+const categoryNameField = z
+  .string({ message: categoryNameRequired })
+  .trim()
+  .min(1, { message: categoryNameRequired })
+  .max(60, { message: categoryNameMax });
+
+export const createCategorySchema = z.object({
+  name: categoryNameField,
+  type: z.enum(['income', 'expense'], { message: categoryTypeMessage }),
+  color: colorField.optional(),
+  soft: colorField.optional(),
+});
+
+export const updateCategorySchema = z
+  .object({
+    name: categoryNameField.optional(),
+    type: z.enum(['income', 'expense'], { message: categoryTypeMessage }).optional(),
+    color: colorField.optional(),
+    soft: colorField.optional(),
+  })
+  .refine(
+    (value) => Object.values(value).some((item) => item !== undefined),
+    { message: 'Tidak ada perubahan kategori.' },
+  );
+
 export type CreateTransactionInput = z.infer<typeof createTransactionSchema>;
 export type UpdateTransactionInput = z.infer<typeof updateTransactionSchema>;
+export type CreateCategoryInput = z.infer<typeof createCategorySchema>;
+export type UpdateCategoryInput = z.infer<typeof updateCategorySchema>;

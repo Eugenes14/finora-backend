@@ -16,6 +16,7 @@ import {
 } from '../../common/mappers';
 import { isUniqueViolation } from '../../common/validation';
 import { DatabaseService } from '../../database/database.service';
+import { MailService } from '../../mail/mail.service';
 import {
   SESSION_DURATION_MS,
   hashToken,
@@ -73,6 +74,7 @@ export class AuthService {
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
+    private readonly mail: MailService,
   ) {}
 
   private async createSession(
@@ -102,14 +104,14 @@ export class AuthService {
     const email = input.email.toLowerCase();
     const passwordHash = await bcrypt.hash(input.password, 12);
     try {
-      return await this.db.transaction(async (client) => {
-        const result = await client.query<UserRow>(
+      const result = await this.db.transaction(async (client) => {
+        const created = await client.query<UserRow>(
           `INSERT INTO users (id, display_name, email, password_hash)
            VALUES ($1, $2, $3, $4)
            RETURNING id, display_name, email, created_at`,
           [randomUUID(), input.displayName, email, passwordHash],
         );
-        const user = result.rows[0];
+        const user = created.rows[0];
         if (!user) throw new Error('Insert pengguna tidak mengembalikan profil.');
         await client.query(
           'INSERT INTO user_preferences (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING',
@@ -125,6 +127,12 @@ export class AuthService {
           emailVerificationToken,
         };
       });
+      await this.mail.sendVerificationEmail(
+        result.user.email,
+        result.user.displayName,
+        result.emailVerificationToken,
+      );
+      return result;
     } catch (error) {
       if (isUniqueViolation(error)) {
         await this.db.transaction(async (client) => {
@@ -375,22 +383,34 @@ export class AuthService {
   async resendVerification(
     userId: string,
   ): Promise<{ emailVerificationToken: string }> {
-    return this.db.transaction(async (client) => {
-      const result = await client.query<{
+    const result = await this.db.transaction(async (client) => {
+      const userResult = await client.query<{
+        email: string;
+        display_name: string;
         email_verified_at: Date | string | null;
       }>(
-        'SELECT email_verified_at FROM users WHERE id = $1 FOR UPDATE',
+        'SELECT email, display_name, email_verified_at FROM users WHERE id = $1 FOR UPDATE',
         [userId],
       );
-      const row = result.rows[0];
+      const row = userResult.rows[0];
       if (!row) apiError('Profil tidak ditemukan.', HttpStatus.NOT_FOUND);
       if (row.email_verified_at) {
         apiError('Email sudah terverifikasi.', HttpStatus.BAD_REQUEST);
       }
       const emailVerificationToken =
         await this.createEmailVerificationToken(client, userId);
-      return { emailVerificationToken };
+      return {
+        email: row.email,
+        displayName: row.display_name,
+        emailVerificationToken,
+      };
     });
+    await this.mail.sendVerificationEmail(
+      result.email,
+      result.displayName,
+      result.emailVerificationToken,
+    );
+    return { emailVerificationToken: result.emailVerificationToken };
   }
 
   async getEmailStatus(userId: string): Promise<{ emailVerified: boolean }> {
@@ -406,10 +426,11 @@ export class AuthService {
     emailInput: string,
   ): Promise<{ resetToken: string | null }> {
     const email = emailInput.toLowerCase();
-    const result = await this.db.query<{ id: string }>(
-      'SELECT id FROM users WHERE email = $1',
-      [email],
-    );
+    const result = await this.db.query<{
+      id: string;
+      email: string;
+      display_name: string;
+    }>('SELECT id, email, display_name FROM users WHERE email = $1', [email]);
     const user = result.rows[0];
     if (!user) return { resetToken: null };
     const resetToken = await this.db.transaction(async (client) => {
@@ -428,6 +449,11 @@ export class AuthService {
       await this.audit.write(client, user.id, 'auth.password.reset.requested');
       return token;
     });
+    await this.mail.sendPasswordResetEmail(
+      user.email,
+      user.display_name,
+      resetToken,
+    );
     return { resetToken };
   }
 

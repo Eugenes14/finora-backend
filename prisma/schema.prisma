@@ -1,0 +1,315 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                  String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  displayName         String                   @map("display_name") @db.VarChar(80)
+  email               String                   @unique @db.VarChar(254)
+  passwordHash        String                   @map("password_hash") @db.Text
+  emailVerifiedAt     DateTime?                @map("email_verified_at") @db.Timestamptz(6)
+  createdAt           DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                 @default(now()) @map("updated_at") @db.Timestamptz(6)
+  sessions            Session[]
+  auditLogs           AuditLog[]
+  preferences         UserPreference?
+  categories          Category[]
+  accounts            FinancialAccount[]
+  transactions        Transaction[]
+  syncLogs            SyncLog[]
+  transactionAudits   TransactionAudit[]
+  budgets             Budget[]
+  savingsGoals        SavingsGoal[]
+  recurringBills      RecurringBill[]
+  billPayments        BillPayment[]
+  notifications       Notification[]
+  reports             Report[]
+  emailVerifyTokens   EmailVerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash") @db.Char(64)
+  userAgent String   @default("") @map("user_agent") @db.Text
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "sessions_user_id_idx")
+  @@index([expiresAt], map: "sessions_expires_at_idx")
+  @@map("sessions")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "email_verification_tokens_user_idx")
+  @@map("email_verification_tokens")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(6)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(6)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "password_reset_tokens_user_idx")
+  @@map("password_reset_tokens")
+}
+
+model AuditLog {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String?  @map("user_id") @db.Uuid
+  action    String   @db.VarChar(64)
+  details   Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)], map: "audit_logs_user_created_idx")
+  @@map("audit_logs")
+}
+
+model UserPreference {
+  userId           String    @id @map("user_id") @db.Uuid
+  currency         String    @default("IDR") @db.Char(3)
+  timezone         String    @default("Asia/Jakarta") @db.VarChar(64)
+  theme            String    @default("light") @db.VarChar(10)
+  notifyBudget     Boolean   @default(true) @map("notify_budget")
+  notifyBills      Boolean   @default(true) @map("notify_bills")
+  notifyGoals      Boolean   @default(true) @map("notify_goals")
+  notifySync       Boolean   @default(true) @map("notify_sync")
+  notifyEmail      Boolean   @default(true) @map("notify_email")
+  summaryFrequency String    @default("off") @map("summary_frequency") @db.VarChar(10)
+  billReminderDays Int       @default(3) @map("bill_reminder_days") @db.SmallInt
+  lastCloudSyncAt  DateTime? @map("last_cloud_sync_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_preferences")
+}
+
+model Category {
+  id             String          @id @db.VarChar(32)
+  userId         String?         @map("user_id") @db.Uuid
+  name           String          @db.VarChar(60)
+  type           String          @db.VarChar(10)
+  color          String          @default("#7b93a0") @db.VarChar(7)
+  softColor      String          @default("#edf2f4") @map("soft_color") @db.VarChar(7)
+  isSystem       Boolean         @default(false) @map("is_system")
+  sortOrder      Int             @default(0) @map("sort_order") @db.SmallInt
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  user           User?           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions   Transaction[]
+  budgets        Budget[]
+  recurringBills RecurringBill[]
+
+  @@map("categories")
+}
+
+model FinancialAccount {
+  id                  String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId              String          @map("user_id") @db.Uuid
+  provider            String          @db.VarChar(32)
+  providerRef         String          @map("provider_ref") @db.VarChar(64)
+  displayName         String          @map("display_name") @db.VarChar(60)
+  accountType         String          @map("account_type") @db.VarChar(16)
+  status              String          @default("pending") @db.VarChar(20)
+  balance             BigInt?
+  currency            String          @default("IDR") @db.Char(3)
+  lastSyncedAt        DateTime?       @map("last_synced_at") @db.Timestamptz(6)
+  connectedAt         DateTime        @default(now()) @map("connected_at") @db.Timestamptz(6)
+  updatedAt           DateTime        @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user                User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions        Transaction[]   @relation("TransactionAccount")
+  counterTransactions Transaction[]   @relation("TransactionCounterAccount")
+  syncLogs            SyncLog[]
+  recurringBills      RecurringBill[]
+
+  @@index([userId], map: "financial_accounts_user_idx")
+  @@map("financial_accounts")
+}
+
+model Transaction {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String             @map("user_id") @db.Uuid
+  accountId         String?            @map("account_id") @db.Uuid
+  counterAccountId  String?            @map("counter_account_id") @db.Uuid
+  providerTxnId     String?            @map("provider_txn_id") @db.VarChar(128)
+  type              String             @db.VarChar(10)
+  categoryId        String             @map("category_id") @db.VarChar(32)
+  description       String             @db.VarChar(120)
+  amount            BigInt
+  currency          String             @default("IDR") @db.Char(3)
+  occurredAt        DateTime           @map("occurred_at") @db.Timestamptz(6)
+  source            String             @db.VarChar(10)
+  edited            Boolean            @default(false)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account           FinancialAccount?  @relation("TransactionAccount", fields: [accountId], references: [id], onDelete: SetNull)
+  counterAccount    FinancialAccount?  @relation("TransactionCounterAccount", fields: [counterAccountId], references: [id], onDelete: SetNull)
+  category          Category           @relation(fields: [categoryId], references: [id], onDelete: NoAction)
+  transactionAudits TransactionAudit[]
+  billPayments      BillPayment[]
+
+  @@unique([accountId, providerTxnId], map: "transactions_provider_dedupe_idx")
+  @@index([userId, occurredAt(sort: Desc)], map: "transactions_user_occurred_idx")
+  @@index([accountId], map: "transactions_account_idx")
+  @@index([categoryId], map: "transactions_category_idx")
+  @@map("transactions")
+}
+
+model SyncLog {
+  id              String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String           @map("user_id") @db.Uuid
+  accountId       String           @map("account_id") @db.Uuid
+  startedAt       DateTime         @map("started_at") @db.Timestamptz(6)
+  finishedAt      DateTime?        @map("finished_at") @db.Timestamptz(6)
+  status          String           @db.VarChar(10)
+  recordsReceived Int              @default(0) @map("records_received")
+  recordsImported Int              @default(0) @map("records_imported")
+  recordsSkipped  Int              @default(0) @map("records_skipped")
+  errorMessage    String?          @map("error_message") @db.Text
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account         FinancialAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startedAt(sort: Desc)], map: "sync_logs_user_started_idx")
+  @@index([accountId], map: "sync_logs_account_idx")
+  @@map("sync_logs")
+}
+
+model TransactionAudit {
+  id            String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  transactionId String      @map("transaction_id") @db.Uuid
+  userId        String      @map("user_id") @db.Uuid
+  changes       Json        @default("[]")
+  changedAt     DateTime    @default(now()) @map("changed_at") @db.Timestamptz(6)
+  transaction   Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([transactionId, changedAt(sort: Desc)], map: "transaction_audits_tx_idx")
+  @@index([userId], map: "transaction_audits_user_idx")
+  @@map("transaction_audits")
+}
+
+model Budget {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  name        String    @db.VarChar(60)
+  categoryId  String?   @map("category_id") @db.VarChar(32)
+  amountLimit BigInt    @map("amount_limit")
+  periodStart DateTime  @map("period_start") @db.Timestamptz(6)
+  periodEnd   DateTime  @map("period_end") @db.Timestamptz(6)
+  status      String    @default("active") @db.VarChar(10)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category    Category? @relation(fields: [categoryId], references: [id], onDelete: NoAction)
+
+  @@index([userId, periodStart, periodEnd], map: "budgets_user_period_idx")
+  @@map("budgets")
+}
+
+model SavingsGoal {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String    @map("user_id") @db.Uuid
+  name          String    @db.VarChar(60)
+  targetAmount  BigInt    @map("target_amount")
+  currentAmount BigInt    @default(0) @map("current_amount")
+  targetDate    DateTime? @map("target_date") @db.Timestamptz(6)
+  icon          String    @default("shield") @db.VarChar(20)
+  status        String    @default("active") @db.VarChar(12)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId], map: "savings_goals_user_idx")
+  @@map("savings_goals")
+}
+
+model RecurringBill {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String            @map("user_id") @db.Uuid
+  name            String            @db.VarChar(60)
+  amount          BigInt
+  categoryId      String            @map("category_id") @db.VarChar(32)
+  frequency       String            @db.VarChar(10)
+  nextDueAt       DateTime          @map("next_due_at") @db.Timestamptz(6)
+  accountId       String?           @map("account_id") @db.Uuid
+  reminderEnabled Boolean           @default(true) @map("reminder_enabled")
+  status          String            @default("active") @db.VarChar(10)
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime          @default(now()) @map("updated_at") @db.Timestamptz(6)
+  user            User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category        Category          @relation(fields: [categoryId], references: [id], onDelete: NoAction)
+  account         FinancialAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  billPayments    BillPayment[]
+
+  @@index([userId, nextDueAt], map: "recurring_bills_user_due_idx")
+  @@map("recurring_bills")
+}
+
+model BillPayment {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId        String        @map("user_id") @db.Uuid
+  billId        String        @map("bill_id") @db.Uuid
+  amount        BigInt
+  paidAt        DateTime      @map("paid_at") @db.Timestamptz(6)
+  transactionId String?       @map("transaction_id") @db.Uuid
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bill          RecurringBill @relation(fields: [billId], references: [id], onDelete: Cascade)
+  transaction   Transaction?  @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@index([billId, paidAt(sort: Desc)], map: "bill_payments_bill_idx")
+  @@map("bill_payments")
+}
+
+model Notification {
+  id        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  type      String    @db.VarChar(10)
+  title     String    @db.VarChar(160)
+  body      String    @db.Text
+  href      String?   @db.Text
+  readAt    DateTime? @map("read_at") @db.Timestamptz(6)
+  dedupeKey String    @map("dedupe_key") @db.VarChar(200)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt(sort: Desc)], map: "notifications_user_created_idx")
+  @@map("notifications")
+}
+
+model Report {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  periodStart DateTime @map("period_start") @db.Timestamptz(6)
+  periodEnd   DateTime @map("period_end") @db.Timestamptz(6)
+  label       String   @db.VarChar(80)
+  payload     Json
+  generatedAt DateTime @default(now()) @map("generated_at") @db.Timestamptz(6)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, periodStart], map: "reports_user_period_idx")
+  @@map("reports")
+}

@@ -1,10 +1,9 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import type { CategoryId, Transaction } from '../../common/contracts';
+import type { Transaction } from '../../common/contracts';
 import { apiError } from '../../common/errors';
 import {
-  EXPENSE_CATEGORY_IDS,
   budgetUsage,
   monthBounds,
   monthKeyInTimezone,
@@ -61,12 +60,22 @@ export class BudgetsService {
     });
   }
 
-  private validateCategory(categoryId: string | null | undefined): CategoryId | null {
+  private async validateCategory(
+    client: PoolClient,
+    userId: string,
+    categoryId: string | null | undefined,
+  ): Promise<string | null> {
     if (categoryId === null || categoryId === undefined) return null;
-    if (!EXPENSE_CATEGORY_IDS.includes(categoryId as CategoryId)) {
+    const result = await client.query<{ id: string }>(
+      `SELECT id FROM categories
+       WHERE id = $1 AND type = 'expense'
+         AND (user_id IS NULL OR user_id = $2)`,
+      [categoryId, userId],
+    );
+    if (!result.rows[0]) {
       apiError('Kategori anggaran harus kategori pengeluaran.');
     }
-    return categoryId as CategoryId;
+    return result.rows[0].id;
   }
 
   private periodFor(
@@ -112,7 +121,7 @@ export class BudgetsService {
     client: PoolClient,
     userId: string,
     month: string,
-    categoryId: CategoryId | null,
+    categoryId: string | null,
     timezone: string,
     excludeId?: string,
   ): Promise<void> {
@@ -141,13 +150,17 @@ export class BudgetsService {
     input: BudgetInput,
   ): Promise<BudgetWithUsage> {
     const timezone = await getUserTimezone(this.db, userId);
-    const categoryId = this.validateCategory(input.categoryId);
     const period = this.periodFor(input.month, timezone);
     const id = randomUUID();
     await this.db.transaction(async (client) => {
       await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [
         userId,
       ]);
+      const categoryId = await this.validateCategory(
+        client,
+        userId,
+        input.categoryId,
+      );
       await this.ensureNoDuplicate(
         client,
         userId,
@@ -181,10 +194,14 @@ export class BudgetsService {
     input: BudgetInput,
   ): Promise<BudgetWithUsage> {
     const timezone = await getUserTimezone(this.db, userId);
-    const categoryId = this.validateCategory(input.categoryId);
     const period = this.periodFor(input.month, timezone);
     await this.db.transaction(async (client) => {
       await this.findBudget(client, userId, budgetId);
+      const categoryId = await this.validateCategory(
+        client,
+        userId,
+        input.categoryId,
+      );
       await this.ensureNoDuplicate(
         client,
         userId,

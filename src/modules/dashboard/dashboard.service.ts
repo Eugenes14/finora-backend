@@ -30,6 +30,7 @@ import {
   mapAccountRow,
   mapBillPaymentRow,
   mapBudgetRow,
+  mapCategoryRow,
   mapNotificationRow,
   mapPreferencesRow,
   mapRecurringBillRow,
@@ -40,6 +41,7 @@ import {
   type AccountRow,
   type BillPaymentRow,
   type BudgetRow,
+  type CategoryRow,
   type NotificationRow,
   type PreferencesRow,
   type RecurringBillRow,
@@ -301,6 +303,15 @@ export class DashboardService {
         [userId],
       )
     ).rows.map(mapAccountRow);
+    const categories = (
+      await client.query<CategoryRow>(
+        `SELECT id, name, type, color, soft_color, is_system
+         FROM categories
+         WHERE is_system = TRUE OR user_id = $1
+         ORDER BY is_system DESC, sort_order ASC, created_at ASC, id ASC`,
+        [userId],
+      )
+    ).rows.map(mapCategoryRow);
     const transactions: Transaction[] = (
       await client.query<TransactionRow>(
         'SELECT * FROM transactions WHERE user_id = $1 ORDER BY occurred_at ASC, created_at ASC, id ASC',
@@ -370,6 +381,7 @@ export class DashboardService {
     return {
       user,
       accounts,
+      categories,
       transactions,
       syncLogs,
       budgets,
@@ -389,6 +401,7 @@ export class DashboardService {
       return {
         user: snapshot.user,
         accounts: snapshot.accounts,
+        categories: snapshot.categories,
         transactions: snapshot.transactions,
         syncLogs: snapshot.syncLogs,
         budgets: snapshot.budgets,

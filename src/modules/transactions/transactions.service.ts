@@ -22,7 +22,9 @@ import { DatabaseService } from '../../database/database.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { createManualTransaction } from './create-manual-transaction';
 import type {
+  CreateCategoryInput,
   CreateTransactionInput,
+  UpdateCategoryInput,
   UpdateTransactionInput,
 } from './transactions.schemas';
 
@@ -52,13 +54,123 @@ export class TransactionsService {
 
   async listCategories(userId: string): Promise<CategoryView[]> {
     const result = await this.db.query<CategoryRow>(
-      `SELECT id, name, type, color, soft_color
+      `SELECT id, name, type, color, soft_color, is_system
        FROM categories
        WHERE is_system = TRUE OR user_id = $1
-       ORDER BY sort_order ASC, id ASC`,
+       ORDER BY is_system DESC, sort_order ASC, created_at ASC, id ASC`,
       [userId],
     );
     return result.rows.map(mapCategoryRow);
+  }
+
+  async createCategory(
+    userId: string,
+    input: CreateCategoryInput,
+  ): Promise<CategoryView> {
+    const id = `custom_${randomUUID().replace(/-/g, '').slice(0, 24)}`;
+    const color =
+      input.color ?? (input.type === 'income' ? '#2f6b4a' : '#7b93a0');
+    const soft =
+      input.soft ?? (input.type === 'income' ? '#e7f1e9' : '#edf2f4');
+    const result = await this.db.query<CategoryRow>(
+      `INSERT INTO categories
+         (id, user_id, name, type, color, soft_color, is_system, sort_order)
+       VALUES ($1, $2, $3, $4, $5, $6, FALSE, 100)
+       RETURNING id, name, type, color, soft_color, is_system`,
+      [id, userId, input.name, input.type, color, soft],
+    );
+    return mapCategoryRow(result.rows[0]);
+  }
+
+  private async findCustomCategoryForUser(
+    client: PoolClient,
+    userId: string,
+    categoryId: string,
+  ): Promise<CategoryRow> {
+    const owned = await client.query<CategoryRow>(
+      `SELECT id, name, type, color, soft_color, is_system
+       FROM categories
+       WHERE id = $1 AND user_id = $2`,
+      [categoryId, userId],
+    );
+    if (owned.rows[0]) return owned.rows[0];
+    const system = await client.query<{ id: string }>(
+      'SELECT id FROM categories WHERE id = $1 AND is_system = TRUE',
+      [categoryId],
+    );
+    if (system.rows[0]) {
+      apiError('Kategori sistem tidak dapat diubah atau dihapus.', HttpStatus.BAD_REQUEST);
+    }
+    apiError('Kategori tidak ditemukan.', HttpStatus.NOT_FOUND);
+  }
+
+  async updateCategory(
+    userId: string,
+    categoryId: string,
+    input: UpdateCategoryInput,
+  ): Promise<CategoryView> {
+    return this.db.transaction(async (client) => {
+      const existing = await this.findCustomCategoryForUser(
+        client,
+        userId,
+        categoryId,
+      );
+      if (input.type && input.type !== existing.type) {
+        const usage = await client.query<{ count: string }>(
+          'SELECT COUNT(*)::text AS count FROM transactions WHERE category_id = $1',
+          [categoryId],
+        );
+        if (Number(usage.rows[0]?.count ?? 0) > 0) {
+          apiError(
+            'Tipe kategori tidak dapat diubah karena sudah dipakai transaksi.',
+          );
+        }
+      }
+      const result = await client.query<CategoryRow>(
+        `UPDATE categories
+         SET name = $3, type = $4, color = $5, soft_color = $6
+         WHERE id = $1 AND user_id = $2
+         RETURNING id, name, type, color, soft_color, is_system`,
+        [
+          categoryId,
+          userId,
+          input.name ?? existing.name,
+          input.type ?? existing.type,
+          input.color ?? existing.color,
+          input.soft ?? existing.soft_color,
+        ],
+      );
+      return mapCategoryRow(result.rows[0]);
+    });
+  }
+
+  async deleteCategory(userId: string, categoryId: string): Promise<void> {
+    await this.db.transaction(async (client) => {
+      const existing = await this.findCustomCategoryForUser(
+        client,
+        userId,
+        categoryId,
+      );
+      try {
+        await client.query(
+          'DELETE FROM categories WHERE id = $1 AND user_id = $2',
+          [existing.id, userId],
+        );
+      } catch (error) {
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          error.code === '23503'
+        ) {
+          apiError(
+            'Kategori masih dipakai transaksi.',
+            HttpStatus.CONFLICT,
+          );
+        }
+        throw error;
+      }
+    });
   }
 
   private async findCategory(

@@ -69,6 +69,7 @@ export type PreferencesRow = {
   notify_bills: boolean;
   notify_goals: boolean;
   notify_sync: boolean;
+  notify_email: boolean;
   summary_frequency: SummaryFrequency;
   bill_reminder_days: number;
   last_cloud_sync_at: Date | string | null;
@@ -84,6 +85,7 @@ export function mapPreferencesRow(row: PreferencesRow): UserPreferences {
     notifyBills: row.notify_bills,
     notifyGoals: row.notify_goals,
     notifySync: row.notify_sync,
+    notifyEmail: row.notify_email ?? true,
     summaryFrequency: row.summary_frequency,
     billReminderDays: row.bill_reminder_days,
     lastCloudSyncAt: isoOrNull(row.last_cloud_sync_at),
@@ -215,6 +217,7 @@ export type CategoryRow = {
   type: TxType;
   color: string;
   soft_color: string;
+  is_system?: boolean;
 };
 
 export type CategoryView = {
@@ -223,6 +226,7 @@ export type CategoryView = {
   type: TxType;
   color: string;
   soft: string;
+  isSystem: boolean;
 };
 
 export function mapCategoryRow(row: CategoryRow): CategoryView {
@@ -232,6 +236,7 @@ export function mapCategoryRow(row: CategoryRow): CategoryView {
     type: row.type,
     color: row.color,
     soft: row.soft_color,
+    isSystem: row.is_system ?? true,
   };
 }
 

@@ -18,15 +18,24 @@ import {
   failConnectionSchema,
 } from './accounts.schemas';
 import { AccountsService } from './accounts.service';
+import { ProviderGatewayService } from './provider-gateway.service';
 
 @Controller('api')
 @UseGuards(AuthGuard)
 export class AccountsController {
-  constructor(private readonly accounts: AccountsService) {}
+  constructor(
+    private readonly accounts: AccountsService,
+    private readonly gateway: ProviderGatewayService,
+  ) {}
 
   @Get('providers')
   listProviders() {
-    return { providers: this.accounts.listProviders() };
+    return {
+      providers: this.accounts.listProviders().map((provider) => ({
+        ...provider,
+        mode: this.gateway.modeFor(provider.id),
+      })),
+    };
   }
 
   @Get('accounts')

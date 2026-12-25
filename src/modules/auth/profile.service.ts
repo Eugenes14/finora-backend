@@ -39,6 +39,7 @@ import {
   type UserRow,
 } from '../../common/mappers';
 import { DatabaseService } from '../../database/database.service';
+import { PrismaService } from '../../database/prisma.service';
 import { seedDemoDataForUser } from '../../database/seed-demo';
 import type { UpdatePreferencesInput } from './auth.schemas';
 
@@ -47,6 +48,7 @@ export class ProfileService {
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async getPreferences(userId: string): Promise<UserPreferences> {
@@ -71,14 +73,15 @@ export class ProfileService {
       notifyBills: input.notifyBills ?? current.notifyBills,
       notifyGoals: input.notifyGoals ?? current.notifyGoals,
       notifySync: input.notifySync ?? current.notifySync,
+      notifyEmail: input.notifyEmail ?? current.notifyEmail,
       summaryFrequency: input.summaryFrequency ?? current.summaryFrequency,
       billReminderDays: input.billReminderDays ?? current.billReminderDays,
     };
     const result = await this.db.query<PreferencesRow>(
       `UPDATE user_preferences
        SET timezone = $2, theme = $3, notify_budget = $4, notify_bills = $5,
-           notify_goals = $6, notify_sync = $7, summary_frequency = $8,
-           bill_reminder_days = $9, updated_at = NOW()
+           notify_goals = $6, notify_sync = $7, notify_email = $8,
+           summary_frequency = $9, bill_reminder_days = $10, updated_at = NOW()
        WHERE user_id = $1
        RETURNING *`,
       [
@@ -89,6 +92,7 @@ export class ProfileService {
         next.notifyBills,
         next.notifyGoals,
         next.notifySync,
+        next.notifyEmail,
         next.summaryFrequency,
         next.billReminderDays,
       ],
@@ -242,40 +246,25 @@ export class ProfileService {
   }
 
   async resetDemoData(userId: string): Promise<void> {
-    await this.db.transaction(async (client) => {
-      const user = await client.query(
-        'SELECT id FROM users WHERE id = $1',
-        [userId],
-      );
-      if ((user.rowCount ?? 0) === 0) {
+    await this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: { id: true },
+      });
+      if (!user) {
         apiError('Profil tidak ditemukan.', HttpStatus.NOT_FOUND);
       }
-      await client.query('DELETE FROM notifications WHERE user_id = $1', [
-        userId,
-      ]);
-      await client.query('DELETE FROM reports WHERE user_id = $1', [userId]);
-      await client.query(
-        'DELETE FROM transaction_audits WHERE user_id = $1',
-        [userId],
-      );
-      await client.query('DELETE FROM bill_payments WHERE user_id = $1', [
-        userId,
-      ]);
-      await client.query('DELETE FROM recurring_bills WHERE user_id = $1', [
-        userId,
-      ]);
-      await client.query('DELETE FROM budgets WHERE user_id = $1', [userId]);
-      await client.query('DELETE FROM savings_goals WHERE user_id = $1', [
-        userId,
-      ]);
-      await client.query('DELETE FROM transactions WHERE user_id = $1', [
-        userId,
-      ]);
-      await client.query('DELETE FROM sync_logs WHERE user_id = $1', [userId]);
-      await client.query('DELETE FROM financial_accounts WHERE user_id = $1', [
-        userId,
-      ]);
-      await seedDemoDataForUser(client, userId);
+      await tx.notification.deleteMany({ where: { userId } });
+      await tx.report.deleteMany({ where: { userId } });
+      await tx.transactionAudit.deleteMany({ where: { userId } });
+      await tx.billPayment.deleteMany({ where: { userId } });
+      await tx.recurringBill.deleteMany({ where: { userId } });
+      await tx.budget.deleteMany({ where: { userId } });
+      await tx.savingsGoal.deleteMany({ where: { userId } });
+      await tx.transaction.deleteMany({ where: { userId } });
+      await tx.syncLog.deleteMany({ where: { userId } });
+      await tx.financialAccount.deleteMany({ where: { userId } });
+      await seedDemoDataForUser(tx, userId);
     });
   }
 }

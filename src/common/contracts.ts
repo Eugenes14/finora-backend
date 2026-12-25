@@ -64,6 +64,7 @@ export type UserPreferences = {
   notifyBills: boolean;
   notifyGoals: boolean;
   notifySync: boolean;
+  notifyEmail: boolean;
   summaryFrequency: SummaryFrequency;
   billReminderDays: number;
   lastCloudSyncAt: string | null;

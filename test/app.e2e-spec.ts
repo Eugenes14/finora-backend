@@ -1,9 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
+import { prepareTestDatabase } from './setup-db';
 import { configureApp } from '../src/app.setup';
 import { DatabaseService } from '../src/database/database.service';
 
@@ -108,8 +107,7 @@ describe('Finora API (e2e)', () => {
     configureApp(app);
     await app.init();
     db = app.get(DatabaseService);
-    const schema = readFileSync(join(process.cwd(), 'schema.sql'), 'utf8');
-    await db.query(schema);
+    await prepareTestDatabase();
   });
 
   beforeEach(async () => {

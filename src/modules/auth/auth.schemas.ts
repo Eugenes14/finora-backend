@@ -71,6 +71,9 @@ export const updatePreferencesSchema = z.object({
   notifySync: z
     .boolean({ message: 'Preferensi notifikasi sinkronisasi tidak valid.' })
     .optional(),
+  notifyEmail: z
+    .boolean({ message: 'Preferensi notifikasi email tidak valid.' })
+    .optional(),
   summaryFrequency: z
     .enum(['off', 'daily', 'weekly', 'monthly'], {
       message: 'Frekuensi ringkasan tidak valid.',

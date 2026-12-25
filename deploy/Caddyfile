@@ -1,0 +1,21 @@
+# Contoh konfigurasi HTTPS produksi Finora (Caddy sebagai reverse proxy + TLS otomatis).
+# Domain diatur lewat environment: API_DOMAIN, FRONTEND_DOMAIN.
+{$API_DOMAIN:localhost} {
+  encode zstd gzip
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+  reverse_proxy 127.0.0.1:4000
+}
+
+{$FRONTEND_DOMAIN:localhost} {
+  encode zstd gzip
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+  reverse_proxy 127.0.0.1:3000
+}

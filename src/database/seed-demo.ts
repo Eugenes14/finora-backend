@@ -1,3 +1,5 @@
+import { Prisma, PrismaClient } from '@prisma/client';
+import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
 import {
   monthBounds,
@@ -5,15 +7,57 @@ import {
   zonedParts,
 } from '../common/finance';
 
-type Queryable = {
-  query: (
-    text: string,
-    values?: unknown[],
-  ) => Promise<{ rows: Array<Record<string, unknown>> }>;
-};
+export type PrismaDb = PrismaClient | Prisma.TransactionClient;
 
 const TIMEZONE = 'Asia/Jakarta';
 const DAY_MS = 86_400_000;
+
+type SystemCategorySeed = {
+  id: string;
+  name: string;
+  type: 'income' | 'expense' | 'transfer';
+  color: string;
+  softColor: string;
+  sortOrder: number;
+};
+
+export const SYSTEM_CATEGORIES: SystemCategorySeed[] = [
+  { id: 'food', name: 'Food & Beverage', type: 'expense', color: '#e57852', softColor: '#fbebe4', sortOrder: 1 },
+  { id: 'transport', name: 'Transport', type: 'expense', color: '#2f6b4a', softColor: '#e7f1e9', sortOrder: 2 },
+  { id: 'shopping', name: 'Shopping', type: 'expense', color: '#c9a24b', softColor: '#f7efd9', sortOrder: 3 },
+  { id: 'others', name: 'Others', type: 'expense', color: '#7b93a0', softColor: '#edf2f4', sortOrder: 4 },
+  { id: 'salary', name: 'Gaji', type: 'income', color: '#2f6b4a', softColor: '#e7f1e9', sortOrder: 5 },
+  { id: 'freelance', name: 'Freelance', type: 'income', color: '#63836f', softColor: '#e9f0e4', sortOrder: 6 },
+  { id: 'income_other', name: 'Pemasukan lain', type: 'income', color: '#7b93a0', softColor: '#edf2f4', sortOrder: 7 },
+  { id: 'transfer', name: 'Transfer internal', type: 'transfer', color: '#7b93a0', softColor: '#edf2f4', sortOrder: 8 },
+];
+
+export async function seedSystemCategories(db: PrismaDb): Promise<void> {
+  for (const category of SYSTEM_CATEGORIES) {
+    await db.category.upsert({
+      where: { id: category.id },
+      create: {
+        id: category.id,
+        userId: null,
+        name: category.name,
+        type: category.type,
+        color: category.color,
+        softColor: category.softColor,
+        isSystem: true,
+        sortOrder: category.sortOrder,
+      },
+      update: {
+        userId: null,
+        name: category.name,
+        type: category.type,
+        color: category.color,
+        softColor: category.softColor,
+        isSystem: true,
+        sortOrder: category.sortOrder,
+      },
+    });
+  }
+}
 
 function localDayAt(
   now: Date,
@@ -70,80 +114,56 @@ function monthDate(
       0,
       TIMEZONE,
     );
-    return new Date(
-      Math.max(monthStart.getTime(), now.getTime() - 60_000),
-    );
+    return new Date(Math.max(monthStart.getTime(), now.getTime() - 60_000));
   }
   return date;
 }
 
 /**
- * Mengisi data contoh Finora untuk satu pengguna (dipakai akun demo dan
- * tombol "Atur ulang data contoh" pada pengaturan).
+ * Mengisi data contoh Finora untuk satu pengguna menggunakan Prisma Client
+ * (dipakai seeder `prisma/seed.ts` dan endpoint reset demo).
  */
 export async function seedDemoDataForUser(
-  db: { query: (...args: never[]) => unknown } | object,
+  db: PrismaDb,
   userId: string,
   now: Date = new Date(),
 ): Promise<void> {
-  const q = db as unknown as Queryable;
-  const connectedAt = new Date(now.getTime() - 400 * DAY_MS).toISOString();
-  const lastSyncedAt = new Date(now.getTime() - 2 * 3_600_000).toISOString();
-  const lastSyncedMandiri = new Date(
-    now.getTime() - 26 * 3_600_000,
-  ).toISOString();
+  const existing = await db.financialAccount.count({ where: { userId } });
+  if (existing > 0) return;
+
+  const connectedAt = new Date(now.getTime() - 400 * DAY_MS);
+  const lastSyncedAt = new Date(now.getTime() - 2 * 3_600_000);
+  const lastSyncedMandiri = new Date(now.getTime() - 26 * 3_600_000);
 
   const bca = { id: randomUUID(), provider: 'bca' };
   const gopay = { id: randomUUID(), provider: 'gopay' };
   const mandiri = { id: randomUUID(), provider: 'mandiri' };
-  const accountRows = [
-    {
-      ...bca,
-      ref: '•••• 4821',
-      name: 'BCA Tabungan Utama',
-      type: 'bank',
-      balance: 9_850_000,
-      synced: lastSyncedAt,
-    },
-    {
-      ...gopay,
-      ref: '•••• 0812',
-      name: 'GoPay Harian',
-      type: 'ewallet',
-      balance: 2_150_000,
-      synced: lastSyncedAt,
-    },
-    {
-      ...mandiri,
-      ref: '•••• 7730',
-      name: 'Mandiri Payroll',
-      type: 'bank',
-      balance: 750_000,
-      synced: lastSyncedMandiri,
-    },
+
+  const accounts = [
+    { ...bca, ref: '•••• 4821', name: 'BCA Tabungan Utama', type: 'bank', balance: 9_850_000n, synced: lastSyncedAt },
+    { ...gopay, ref: '•••• 0812', name: 'GoPay Harian', type: 'ewallet', balance: 2_150_000n, synced: lastSyncedAt },
+    { ...mandiri, ref: '•••• 7730', name: 'Mandiri Payroll', type: 'bank', balance: 750_000n, synced: lastSyncedMandiri },
   ];
-  for (const account of accountRows) {
-    await q.query(
-      `INSERT INTO financial_accounts
-         (id, user_id, provider, provider_ref, display_name, account_type,
-          status, balance, currency, last_synced_at, connected_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 'connected', $7, 'IDR', $8, $9, $9)`,
-      [
-        account.id,
-        userId,
-        account.provider,
-        account.ref,
-        account.name,
-        account.type,
-        account.balance,
-        account.synced,
-        connectedAt,
-      ],
-    );
-  }
+  await db.financialAccount.createMany({
+    data: accounts.map((account) => ({
+      id: account.id,
+      userId,
+      provider: account.provider,
+      providerRef: account.ref,
+      displayName: account.name,
+      accountType: account.type,
+      status: 'connected',
+      balance: account.balance,
+      currency: 'IDR',
+      lastSyncedAt: account.synced,
+      connectedAt,
+      updatedAt: connectedAt,
+    })),
+  });
 
   let seq = 0;
-  const insertTx = async (
+  const transactions: Prisma.TransactionCreateManyInput[] = [];
+  const insertTx = (
     accountId: string,
     type: 'income' | 'expense',
     categoryId: string,
@@ -152,28 +172,27 @@ export async function seedDemoDataForUser(
     occurred: Date,
   ) => {
     seq += 1;
-    const occurredIso = occurred.toISOString();
-    await q.query(
-      `INSERT INTO transactions
-         (id, user_id, account_id, provider_txn_id, type, category_id,
-          description, amount, currency, occurred_at, source, edited,
-          created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'IDR', $9, 'provider', FALSE, $9, $9)`,
-      [
-        randomUUID(),
-        userId,
-        accountId,
-        `seed_${accountId}_${seq}`,
-        type,
-        categoryId,
-        description,
-        amount,
-        occurredIso,
-      ],
-    );
+    transactions.push({
+      id: randomUUID(),
+      userId,
+      accountId,
+      providerTxnId: `seed_${accountId}_${seq}`,
+      type,
+      categoryId,
+      description,
+      amount: BigInt(amount),
+      currency: 'IDR',
+      occurredAt: occurred,
+      source: 'provider',
+      edited: false,
+      createdAt: occurred,
+      updatedAt: occurred,
+    });
   };
 
-  const monthTx: Array<[typeof bca, 'income' | 'expense', string, string, number, number, number, number, number]> = [
+  const monthTx: Array<
+    [typeof bca, 'income' | 'expense', string, string, number, number, number, number, number]
+  > = [
     [bca, 'income', 'salary', 'Gaji bulanan', 8_500_000, 0, 1, 8, 0],
     [gopay, 'expense', 'transport', 'Tiket KRL bulanan', 350_000, 0, 2, 7, 30],
     [bca, 'expense', 'food', 'Superindo', 685_000, 0, 3, 18, 15],
@@ -193,14 +212,7 @@ export async function seedDemoDataForUser(
     [bca, 'expense', 'transport', 'Taksi bandara', 500_000, 0, 18, 6, 45],
   ];
   for (const [account, type, categoryId, description, amount, offset, day, hour, minute] of monthTx) {
-    await insertTx(
-      account.id,
-      type,
-      categoryId,
-      description,
-      amount,
-      monthDate(now, offset, day, hour, minute),
-    );
+    insertTx(account.id, type, categoryId, description, amount, monthDate(now, offset, day, hour, minute));
   }
 
   const prevTx: Array<[typeof bca, 'income' | 'expense', string, string, number, number]> = [
@@ -215,14 +227,7 @@ export async function seedDemoDataForUser(
     [gopay, 'expense', 'shopping', 'Shopee', 850_000, 16],
   ];
   for (const [account, type, categoryId, description, amount, day] of prevTx) {
-    await insertTx(
-      account.id,
-      type,
-      categoryId,
-      description,
-      amount,
-      monthDate(now, 1, day, day < 10 ? 8 : 12, 0),
-    );
+    insertTx(account.id, type, categoryId, description, amount, monthDate(now, 1, day, day < 10 ? 8 : 12, 0));
   }
 
   const history: Array<[number, number, number]> = [
@@ -238,87 +243,47 @@ export async function seedDemoDataForUser(
     [11, 7_550_000, 7_250_000],
   ];
   for (const [offset, income, expense] of history) {
-    await insertTx(
-      bca.id,
-      'income',
-      'salary',
-      'Gaji bulanan',
-      income,
-      monthDate(now, offset, 1, 8, 0),
-    );
+    insertTx(bca.id, 'income', 'salary', 'Gaji bulanan', income, monthDate(now, offset, 1, 8, 0));
     const food = Math.round((expense * 0.27) / 1000) * 1000;
     const transport = Math.round((expense * 0.22) / 1000) * 1000;
     const shopping = Math.round((expense * 0.24) / 1000) * 1000;
     const others = expense - food - transport - shopping;
-    await insertTx(
-      bca.id,
-      'expense',
-      'food',
-      'Belanja dapur & makan',
-      food,
-      monthDate(now, offset, 5, 10, 0),
-    );
-    await insertTx(
-      gopay.id,
-      'expense',
-      'transport',
-      'Transport & mobilitas',
-      transport,
-      monthDate(now, offset, 9, 8, 0),
-    );
-    await insertTx(
-      bca.id,
-      'expense',
-      'shopping',
-      'Belanja online',
-      shopping,
-      monthDate(now, offset, 14, 20, 0),
-    );
-    await insertTx(
-      mandiri.id,
-      'expense',
-      'others',
-      'Tagihan & lainnya',
-      others,
-      monthDate(now, offset, 19, 11, 0),
-    );
+    insertTx(bca.id, 'expense', 'food', 'Belanja dapur & makan', food, monthDate(now, offset, 5, 10, 0));
+    insertTx(gopay.id, 'expense', 'transport', 'Transport & mobilitas', transport, monthDate(now, offset, 9, 8, 0));
+    insertTx(bca.id, 'expense', 'shopping', 'Belanja online', shopping, monthDate(now, offset, 14, 20, 0));
+    insertTx(mandiri.id, 'expense', 'others', 'Tagihan & lainnya', others, monthDate(now, offset, 19, 11, 0));
   }
+  await db.transaction.createMany({ data: transactions });
 
-  for (const account of accountRows) {
-    const count = seq; // jumlah longgar; log demo tidak dipakai perhitungan
-    const initialStart = new Date(
-      new Date(connectedAt).getTime() + 60_000,
-    );
-    await q.query(
-      `INSERT INTO sync_logs
-         (id, user_id, account_id, started_at, finished_at, status,
-          records_received, records_imported, records_skipped, error_message)
-       VALUES ($1, $2, $3, $4, $5, 'success', $6, $6, 0, NULL)`,
-      [
-        randomUUID(),
-        userId,
-        account.id,
-        initialStart.toISOString(),
-        new Date(initialStart.getTime() + 42_000).toISOString(),
-        count,
-      ],
-    );
-    const synced = new Date(account.synced);
-    await q.query(
-      `INSERT INTO sync_logs
-         (id, user_id, account_id, started_at, finished_at, status,
-          records_received, records_imported, records_skipped, error_message)
-       VALUES ($1, $2, $3, $4, $5, 'success', $6, 0, $6, NULL)`,
-      [
-        randomUUID(),
-        userId,
-        account.id,
-        new Date(synced.getTime() - 25_000).toISOString(),
-        synced.toISOString(),
-        count,
-      ],
-    );
+  const syncLogs: Prisma.SyncLogCreateManyInput[] = [];
+  for (const account of accounts) {
+    const initialStart = new Date(connectedAt.getTime() + 60_000);
+    syncLogs.push({
+      id: randomUUID(),
+      userId,
+      accountId: account.id,
+      startedAt: initialStart,
+      finishedAt: new Date(initialStart.getTime() + 42_000),
+      status: 'success',
+      recordsReceived: seq,
+      recordsImported: seq,
+      recordsSkipped: 0,
+      errorMessage: null,
+    });
+    syncLogs.push({
+      id: randomUUID(),
+      userId,
+      accountId: account.id,
+      startedAt: new Date(account.synced.getTime() - 25_000),
+      finishedAt: account.synced,
+      status: 'success',
+      recordsReceived: seq,
+      recordsImported: 0,
+      recordsSkipped: seq,
+      errorMessage: null,
+    });
   }
+  await db.syncLog.createMany({ data: syncLogs });
 
   const parts = zonedParts(now, TIMEZONE);
   const currentBounds = monthBounds(parts.year, parts.month - 1, TIMEZONE);
@@ -328,13 +293,7 @@ export async function seedDemoDataForUser(
     ((prevTotal % 12) + 12) % 12,
     TIMEZONE,
   );
-  const budgetRows: Array<[
-    string,
-    string | null,
-    number,
-    { start: Date; end: Date },
-    'active' | 'inactive',
-  ]> = [
+  const budgetRows: Array<[string, string | null, number, { start: Date; end: Date }, 'active' | 'inactive']> = [
     ['Belanja harian', 'food', 2_500_000, currentBounds, 'active'],
     ['Transportasi', 'transport', 2_000_000, currentBounds, 'active'],
     ['Belanja online', 'shopping', 1_500_000, currentBounds, 'active'],
@@ -343,172 +302,117 @@ export async function seedDemoDataForUser(
     ['Belanja harian', 'food', 2_000_000, prevBounds, 'inactive'],
     ['Belanja online', 'shopping', 2_000_000, prevBounds, 'inactive'],
   ];
-  for (const [name, categoryId, limit, bounds, status] of budgetRows) {
-    await q.query(
-      `INSERT INTO budgets
-         (id, user_id, name, category_id, amount_limit, period_start,
-          period_end, status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
-      [
-        randomUUID(),
-        userId,
-        name,
-        categoryId,
-        limit,
-        bounds.start.toISOString(),
-        bounds.end.toISOString(),
-        status,
-        now.toISOString(),
-      ],
-    );
-  }
+  await db.budget.createMany({
+    data: budgetRows.map(([name, categoryId, limit, bounds, status]) => ({
+      id: randomUUID(),
+      userId,
+      name,
+      categoryId,
+      amountLimit: BigInt(limit),
+      periodStart: bounds.start,
+      periodEnd: bounds.end,
+      status,
+      createdAt: now,
+      updatedAt: now,
+    })),
+  });
 
-  const goalRows: Array<[
-    string,
-    number,
-    number,
-    string | null,
-    string,
-    'active' | 'achieved' | 'cancelled',
-  ]> = [
-    [
-      'Dana darurat',
-      10_000_000,
-      4_200_000,
-      new Date(now.getTime() + 180 * DAY_MS).toISOString(),
-      'shield',
-      'active',
-    ],
-    [
-      'Liburan akhir tahun',
-      5_000_000,
-      3_100_000,
-      new Date(now.getTime() + 150 * DAY_MS).toISOString(),
-      'plane',
-      'active',
-    ],
-    [
-      'Laptop baru',
-      12_000_000,
-      2_400_000,
-      new Date(now.getTime() + 240 * DAY_MS).toISOString(),
-      'laptop',
-      'active',
-    ],
+  const goalRows: Array<[string, number, number, string | null, string, 'active' | 'achieved' | 'cancelled']> = [
+    ['Dana darurat', 10_000_000, 4_200_000, new Date(now.getTime() + 180 * DAY_MS).toISOString(), 'shield', 'active'],
+    ['Liburan akhir tahun', 5_000_000, 3_100_000, new Date(now.getTime() + 150 * DAY_MS).toISOString(), 'plane', 'active'],
+    ['Laptop baru', 12_000_000, 2_400_000, new Date(now.getTime() + 240 * DAY_MS).toISOString(), 'laptop', 'active'],
     ['Dana kesehatan', 2_000_000, 2_000_000, null, 'gift', 'achieved'],
-    [
-      'Renovasi kamar',
-      4_000_000,
-      1_000_000,
-      new Date(now.getTime() + 120 * DAY_MS).toISOString(),
-      'home',
-      'cancelled',
-    ],
+    ['Renovasi kamar', 4_000_000, 1_000_000, new Date(now.getTime() + 120 * DAY_MS).toISOString(), 'home', 'cancelled'],
   ];
-  for (const [name, target, current, targetDate, icon, status] of goalRows) {
-    await q.query(
-      `INSERT INTO savings_goals
-         (id, user_id, name, target_amount, current_amount, target_date,
-          icon, status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
-      [
-        randomUUID(),
-        userId,
-        name,
-        target,
-        current,
-        targetDate,
-        icon,
-        status,
-        now.toISOString(),
-      ],
-    );
-  }
+  await db.savingsGoal.createMany({
+    data: goalRows.map(([name, target, current, targetDate, icon, status]) => ({
+      id: randomUUID(),
+      userId,
+      name,
+      targetAmount: BigInt(target),
+      currentAmount: BigInt(current),
+      targetDate: targetDate ? new Date(targetDate) : null,
+      icon,
+      status,
+      createdAt: now,
+      updatedAt: now,
+    })),
+  });
 
-  const billRows: Array<[
-    string,
-    number,
-    string,
-    'weekly' | 'monthly' | 'yearly',
-    number,
-    string | null,
-    boolean,
-    'active' | 'inactive' | 'archived',
-  ]> = [
+  const billRows: Array<[string, number, string, 'weekly' | 'monthly' | 'yearly', number, string | null, boolean, 'active' | 'inactive' | 'archived']> = [
     ['Internet rumah', 300_000, 'others', 'monthly', 2, mandiri.id, true, 'active'],
-    [
-      'Tagihan listrik PLN',
-      550_000,
-      'others',
-      'monthly',
-      6,
-      mandiri.id,
-      true,
-      'active',
-    ],
-    [
-      'Langganan streaming',
-      79_000,
-      'others',
-      'monthly',
-      13,
-      bca.id,
-      true,
-      'active',
-    ],
-    [
-      'Asuransi kesehatan',
-      400_000,
-      'others',
-      'monthly',
-      -1,
-      bca.id,
-      true,
-      'active',
-    ],
+    ['Tagihan listrik PLN', 550_000, 'others', 'monthly', 6, mandiri.id, true, 'active'],
+    ['Langganan streaming', 79_000, 'others', 'monthly', 13, bca.id, true, 'active'],
+    ['Asuransi kesehatan', 400_000, 'others', 'monthly', -1, bca.id, true, 'active'],
     ['Iuran kebersihan', 50_000, 'others', 'monthly', 9, null, true, 'inactive'],
-    [
-      'Majalah digital',
-      30_000,
-      'others',
-      'monthly',
-      20,
-      bca.id,
-      false,
-      'archived',
-    ],
+    ['Majalah digital', 30_000, 'others', 'monthly', 20, bca.id, false, 'archived'],
   ];
   let internetBillId: string | null = null;
-  for (const [name, amount, categoryId, frequency, dueInDays, accountId, reminder, status] of billRows) {
-    const id = randomUUID();
-    if (name === 'Internet rumah') internetBillId = id;
-    await q.query(
-      `INSERT INTO recurring_bills
-         (id, user_id, name, amount, category_id, frequency, next_due_at,
-          account_id, reminder_enabled, status, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)`,
-      [
+  const bills: Prisma.RecurringBillCreateManyInput[] = billRows.map(
+    ([name, amount, categoryId, frequency, dueInDays, accountId, reminder, status]) => {
+      const id = randomUUID();
+      if (name === 'Internet rumah') internetBillId = id;
+      return {
         id,
         userId,
         name,
-        amount,
+        amount: BigInt(amount),
         categoryId,
         frequency,
-        localDayAt(now, dueInDays, 9).toISOString(),
+        nextDueAt: localDayAt(now, dueInDays, 9),
         accountId,
-        reminder,
+        reminderEnabled: reminder,
         status,
-        now.toISOString(),
-      ],
-    );
-  }
+        createdAt: now,
+        updatedAt: now,
+      };
+    },
+  );
+  await db.recurringBill.createMany({ data: bills });
   if (internetBillId) {
-    const paidAt = monthDate(now, 1, 20, 10, 5);
-    await q.query(
-      `INSERT INTO bill_payments
-         (id, user_id, bill_id, amount, paid_at, transaction_id)
-       VALUES ($1, $2, $3, $4, $5, NULL)`,
-      [randomUUID(), userId, internetBillId, 300_000, paidAt.toISOString()],
-    );
+    await db.billPayment.create({
+      data: {
+        id: randomUUID(),
+        userId,
+        billId: internetBillId,
+        amount: BigInt(300_000),
+        paidAt: monthDate(now, 1, 20, 10, 5),
+        transactionId: null,
+      },
+    });
   }
+}
+
+export async function seedDemoUser(
+  db: PrismaDb,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const email = 'dev@developer.com';
+  const existing = await db.user.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+  if (existing) return false;
+  const userId = randomUUID();
+  const passwordHash = await bcrypt.hash('developer', 12);
+  await db.user.create({
+    data: {
+      id: userId,
+      displayName: 'Developer',
+      email,
+      passwordHash,
+      emailVerifiedAt: now,
+    },
+  });
+  await db.userPreference.create({ data: { userId } });
+  await db.auditLog.create({
+    data: {
+      id: randomUUID(),
+      userId,
+      action: 'auth.registered',
+      details: {},
+    },
+  });
+  await seedDemoDataForUser(db, userId, now);
+  return true;
 }

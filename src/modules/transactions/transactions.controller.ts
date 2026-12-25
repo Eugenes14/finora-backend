@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -16,7 +17,9 @@ import { assertUuid, isDateKey, isUuid, parseInput } from '../../common/validati
 import { CurrentUser } from '../auth/auth.decorators';
 import { AuthGuard } from '../auth/auth.guard';
 import {
+  createCategorySchema,
   createTransactionSchema,
+  updateCategorySchema,
   updateTransactionSchema,
 } from './transactions.schemas';
 import {
@@ -137,6 +140,45 @@ export class TransactionsController {
     return {
       categories: await this.transactions.listCategories(user.id),
     };
+  }
+
+  @Post('categories')
+  async createCategory(
+    @CurrentUser() user: PublicUser,
+    @Body() body: unknown,
+  ) {
+    const input = parseInput(createCategorySchema, body);
+    return {
+      category: await this.transactions.createCategory(user.id, input),
+    };
+  }
+
+  @Patch('categories/:categoryId')
+  @HttpCode(HttpStatus.OK)
+  async updateCategory(
+    @CurrentUser() user: PublicUser,
+    @Param('categoryId') categoryId: string,
+    @Body() body: unknown,
+  ) {
+    if (categoryId.length > 32) apiError('Kategori tidak valid.');
+    const input = parseInput(updateCategorySchema, body);
+    return {
+      category: await this.transactions.updateCategory(
+        user.id,
+        categoryId,
+        input,
+      ),
+    };
+  }
+
+  @Delete('categories/:categoryId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async deleteCategory(
+    @CurrentUser() user: PublicUser,
+    @Param('categoryId') categoryId: string,
+  ): Promise<void> {
+    if (categoryId.length > 32) apiError('Kategori tidak valid.');
+    await this.transactions.deleteCategory(user.id, categoryId);
   }
 
   @Get('transactions')

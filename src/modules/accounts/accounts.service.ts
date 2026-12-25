@@ -17,7 +17,10 @@ import type {
   FailReason,
 } from './accounts.schemas';
 import { PROVIDER_MAP, PROVIDER_LIST } from './providers';
-import { simulatedProviderFeed } from './simulated-provider';
+import {
+  ProviderApiError,
+  ProviderGatewayService,
+} from './provider-gateway.service';
 
 const FAILURE_MESSAGES: Record<FailReason, string> = {
   cancelled: 'Otorisasi dibatalkan sebelum akun terhubung.',
@@ -33,6 +36,7 @@ export class AccountsService {
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly gateway: ProviderGatewayService,
   ) {}
 
   listProviders() {
@@ -93,18 +97,15 @@ export class AccountsService {
     userId: string,
     accountId: string,
   ): Promise<Account> {
-    const accountResult = await this.db.transaction(async (client) => {
+    try {
+      const accountResult = await this.db.transaction(async (client) => {
       const account = await this.lockAccount(client, userId, accountId);
       if (account.status === 'connected' && account.balance !== null) {
         return mapAccountRow(account);
       }
 
       const now = new Date();
-      const feed = simulatedProviderFeed(
-        account.id,
-        account.account_type,
-        now,
-      );
+      const feed = await this.gateway.fetchFeed(account, 'authorize', now);
       const existingResult = await client.query<{ count: string }>(
         `SELECT COUNT(*)::text AS count
          FROM transactions
@@ -123,8 +124,7 @@ export class AccountsService {
                 description, amount, currency, occurred_at, source, edited,
                 created_at, updated_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'IDR', $9, 'provider', FALSE, $9, $9)
-             ON CONFLICT (account_id, provider_txn_id)
-               WHERE provider_txn_id IS NOT NULL DO NOTHING`,
+             ON CONFLICT (account_id, provider_txn_id) DO NOTHING`,
             [
               randomUUID(),
               userId,
@@ -173,9 +173,38 @@ export class AccountsService {
         provider: account.provider,
       });
       return mapAccountRow(updatedResult.rows[0]);
-    });
-    await this.notifications.evaluate(userId);
-    return accountResult;
+      });
+      await this.notifications.evaluate(userId);
+      return accountResult;
+    } catch (error) {
+      if (error instanceof ProviderApiError) {
+        await this.db.transaction(async (client) => {
+          const locked = await client.query<AccountRow>(
+            'SELECT * FROM financial_accounts WHERE id = $1 AND user_id = $2 FOR UPDATE',
+            [accountId, userId],
+          );
+          const account = locked.rows[0];
+          if (!account) return;
+          const now = new Date();
+          await client.query(
+            `UPDATE financial_accounts
+             SET status = 'error', balance = NULL, last_synced_at = NULL, updated_at = $2
+             WHERE id = $1`,
+            [account.id, now],
+          );
+          await client.query(
+            `INSERT INTO sync_logs
+               (id, user_id, account_id, started_at, finished_at, status,
+                records_received, records_imported, records_skipped, error_message)
+             VALUES ($1, $2, $3, $4, $4, 'failed', 0, 0, 0, $5)`,
+            [randomUUID(), userId, account.id, now, error.message],
+          );
+        });
+        await this.notifications.evaluate(userId);
+        apiError(error.message, HttpStatus.BAD_GATEWAY);
+      }
+      throw error;
+    }
   }
 
   async failConnection(
@@ -219,7 +248,53 @@ export class AccountsService {
       );
     }
     const startedAt = new Date();
-    const feed = simulatedProviderFeed(account.id, account.account_type, now);
+    let feed;
+    try {
+      feed = await this.gateway.fetchFeed(account, 'sync', now);
+    } catch (error) {
+      if (!(error instanceof ProviderApiError)) throw error;
+      const failedLog: SyncLogRow = {
+        id: randomUUID(),
+        user_id: account.user_id,
+        account_id: account.id,
+        started_at: startedAt,
+        finished_at: new Date(),
+        status: 'failed',
+        records_received: 0,
+        records_imported: 0,
+        records_skipped: 0,
+        error_message: error.message,
+      };
+      await client.query(
+        `INSERT INTO sync_logs
+           (id, user_id, account_id, started_at, finished_at, status,
+            records_received, records_imported, records_skipped, error_message)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          failedLog.id,
+          failedLog.user_id,
+          failedLog.account_id,
+          failedLog.started_at,
+          failedLog.finished_at,
+          failedLog.status,
+          failedLog.records_received,
+          failedLog.records_imported,
+          failedLog.records_skipped,
+          failedLog.error_message,
+        ],
+      );
+      const updatedResult = await client.query<AccountRow>(
+        `UPDATE financial_accounts
+         SET status = $2, updated_at = $3
+         WHERE id = $1
+         RETURNING *`,
+        [account.id, 'error', now],
+      );
+      return {
+        account: updatedResult.rows[0],
+        log: mapSyncLogRow(failedLog),
+      };
+    }
     const countResult = await client.query<{ count: string }>(
       `SELECT COUNT(*)::text AS count
        FROM transactions

@@ -36,6 +36,7 @@ import {
   type TransactionRow,
 } from '../../common/mappers';
 import { DatabaseService } from '../../database/database.service';
+import { MailService } from '../../mail/mail.service';
 import { PROVIDER_MAP } from '../accounts/providers';
 
 type NewNotification = {
@@ -50,7 +51,10 @@ const DAY_MS = 86_400_000;
 
 @Injectable()
 export class NotificationsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly mail: MailService,
+  ) {}
 
   private async loadContext(client: PoolClient, userId: string) {
     await client.query(
@@ -99,15 +103,32 @@ export class NotificationsService {
   }
 
   async evaluate(userId: string, now: Date = new Date()): Promise<boolean> {
-    return this.db.transaction(async (client) => {
-      const locked = await client.query(
-        'SELECT id FROM users WHERE id = $1 FOR UPDATE',
+    let mailContext: {
+      email: string;
+      displayName: string;
+      notifyEmail: boolean;
+    } | null = null;
+    const created: NewNotification[] = [];
+    const changed = await this.db.transaction(async (client) => {
+      const locked = await client.query<{
+        id: string;
+        email: string;
+        display_name: string;
+      }>(
+        'SELECT id, email, display_name FROM users WHERE id = $1 FOR UPDATE',
         [userId],
       );
-      if ((locked.rowCount ?? 0) === 0) return false;
+      const lockedUser = locked.rows[0];
+      if (!lockedUser) return false;
+      mailContext = {
+        email: lockedUser.email,
+        displayName: lockedUser.display_name,
+        notifyEmail: false,
+      };
 
       const { preferences, transactions, budgets, goals, bills, accounts } =
         await this.loadContext(client, userId);
+      mailContext.notifyEmail = preferences.notifyEmail;
       const existing = new Set(
         (
           await client.query<{ dedupe_key: string }>(
@@ -280,7 +301,7 @@ export class NotificationsService {
         });
       }
 
-      let changed = false;
+      let didChange = false;
       for (const item of pending) {
         const inserted = await client.query(
           `INSERT INTO notifications
@@ -298,10 +319,30 @@ export class NotificationsService {
             now.toISOString(),
           ],
         );
-        if ((inserted.rowCount ?? 0) > 0) changed = true;
+        if ((inserted.rowCount ?? 0) > 0) {
+          didChange = true;
+          created.push(item);
+        }
       }
-      return changed;
+      return didChange;
     });
+    if (changed && mailContext) {
+      const context = mailContext as {
+        email: string;
+        displayName: string;
+        notifyEmail: boolean;
+      };
+      if (context.notifyEmail) {
+        for (const item of created) {
+          await this.mail.sendNotificationEmail(
+            context.email,
+            context.displayName,
+            { title: item.title, body: item.body, href: item.href },
+          );
+        }
+      }
+    }
+    return changed;
   }
 
   async list(userId: string): Promise<AppNotification[]> {
