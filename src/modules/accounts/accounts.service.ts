@@ -11,6 +11,7 @@ import {
   type SyncLogRow,
 } from '../../common/mappers';
 import { DatabaseService } from '../../database/database.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import type {
   BeginConnectionInput,
   FailReason,
@@ -31,6 +32,7 @@ export class AccountsService {
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   listProviders() {
@@ -91,7 +93,7 @@ export class AccountsService {
     userId: string,
     accountId: string,
   ): Promise<Account> {
-    return this.db.transaction(async (client) => {
+    const accountResult = await this.db.transaction(async (client) => {
       const account = await this.lockAccount(client, userId, accountId);
       if (account.status === 'connected' && account.balance !== null) {
         return mapAccountRow(account);
@@ -172,6 +174,8 @@ export class AccountsService {
       });
       return mapAccountRow(updatedResult.rows[0]);
     });
+    await this.notifications.evaluate(userId);
+    return accountResult;
   }
 
   async failConnection(
@@ -179,7 +183,7 @@ export class AccountsService {
     accountId: string,
     reason: FailReason,
   ): Promise<Account> {
-    return this.db.transaction(async (client) => {
+    const accountResult = await this.db.transaction(async (client) => {
       const account = await this.lockAccount(client, userId, accountId);
       const nextStatus = reason === 'expired' ? 'needs_reauth' : 'error';
       const updatedResult = await client.query<AccountRow>(
@@ -199,6 +203,8 @@ export class AccountsService {
       );
       return mapAccountRow(updatedResult.rows[0]);
     });
+    await this.notifications.evaluate(userId);
+    return accountResult;
   }
 
   private async syncConnectedAccount(
@@ -269,18 +275,20 @@ export class AccountsService {
     userId: string,
     accountId: string,
   ): Promise<{ account: Account; log: SyncLog }> {
-    return this.db.transaction(async (client) => {
+    const result = await this.db.transaction(async (client) => {
       const account = await this.lockAccount(client, userId, accountId);
-      const result = await this.syncConnectedAccount(
+      const synced = await this.syncConnectedAccount(
         client,
         account,
         new Date(),
       );
       return {
-        account: mapAccountRow(result.account),
-        log: result.log,
+        account: mapAccountRow(synced.account),
+        log: synced.log,
       };
     });
+    await this.notifications.evaluate(userId);
+    return result;
   }
 
   async syncAllAccounts(userId: string): Promise<{ synced: number }> {
@@ -300,6 +308,7 @@ export class AccountsService {
       });
       if (didSync) synced += 1;
     }
+    if (synced > 0) await this.notifications.evaluate(userId);
     return { synced };
   }
 
@@ -324,7 +333,7 @@ export class AccountsService {
     userId: string,
     accountId: string,
   ): Promise<Account> {
-    return this.db.transaction(async (client) => {
+    const accountResult = await this.db.transaction(async (client) => {
       const account = await this.lockAccount(client, userId, accountId);
       if (account.status === 'disconnected') return mapAccountRow(account);
       const updatedResult = await client.query<AccountRow>(
@@ -339,6 +348,8 @@ export class AccountsService {
       });
       return mapAccountRow(updatedResult.rows[0]);
     });
+    await this.notifications.evaluate(userId);
+    return accountResult;
   }
 
   async listSyncLogs(

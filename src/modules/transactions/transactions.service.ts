@@ -13,13 +13,14 @@ import {
   mapCategoryRow,
   mapTransactionAuditRow,
   mapTransactionRow,
-  type AccountRow,
   type CategoryRow,
   type CategoryView,
   type TransactionAuditRow,
   type TransactionRow,
 } from '../../common/mappers';
 import { DatabaseService } from '../../database/database.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { createManualTransaction } from './create-manual-transaction';
 import type {
   CreateTransactionInput,
   UpdateTransactionInput,
@@ -44,7 +45,10 @@ function escapeLike(value: string): string {
 
 @Injectable()
 export class TransactionsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async listCategories(userId: string): Promise<CategoryView[]> {
     const result = await this.db.query<CategoryRow>(
@@ -66,20 +70,6 @@ export class TransactionsService {
       `SELECT id, type FROM categories
        WHERE id = $1 AND (user_id IS NULL OR user_id = $2)`,
       [categoryId, userId],
-    );
-    return result.rows[0] ?? null;
-  }
-
-  private async lockAccount(
-    client: PoolClient,
-    userId: string,
-    accountId: string,
-  ): Promise<AccountRow | null> {
-    const result = await client.query<AccountRow>(
-      `SELECT * FROM financial_accounts
-       WHERE id = $1 AND user_id = $2
-       FOR UPDATE`,
-      [accountId, userId],
     );
     return result.rows[0] ?? null;
   }
@@ -240,118 +230,24 @@ export class TransactionsService {
     userId: string,
     input: CreateTransactionInput,
   ): Promise<Transaction> {
-    const occurred = new Date(input.occurredAt);
-    if (occurred.getTime() > Date.now() + 60_000) {
-      apiError('Tanggal transaksi tidak boleh di masa depan.');
-    }
-    const isTransfer = input.type === 'transfer';
-
-    return this.db.transaction(async (client) => {
-      let account: AccountRow | null = null;
-      let counter: AccountRow | null = null;
-      let categoryId: CategoryId;
-
-      if (isTransfer) {
-        if (!input.accountId || !input.counterAccountId) {
-          apiError(
-            'Transfer internal memerlukan akun sumber dan akun tujuan.',
-          );
-        }
-        account = await this.lockAccount(client, userId, input.accountId);
-        counter = await this.lockAccount(
-          client,
-          userId,
-          input.counterAccountId,
-        );
-        if (!account || !counter) {
-          apiError('Akun tidak ditemukan.', HttpStatus.NOT_FOUND);
-        }
-        if (account.id === counter.id) {
-          apiError('Akun sumber dan tujuan tidak boleh sama.');
-        }
-        if (
-          account.status !== 'connected' ||
-          counter.status !== 'connected'
-        ) {
-          apiError(
-            'Hanya akun terhubung yang dapat dipakai untuk transfer.',
-          );
-        }
-        categoryId = 'transfer';
-      } else {
-        if (!input.categoryId) {
-          apiError('Kategori tidak sesuai dengan tipe transaksi.');
-        }
-        const category = await this.findCategory(
-          client,
-          userId,
-          input.categoryId,
-        );
-        if (!category || category.type !== input.type) {
-          apiError('Kategori tidak sesuai dengan tipe transaksi.');
-        }
-        if (input.accountId) {
-          account = await this.lockAccount(client, userId, input.accountId);
-          if (!account) {
-            apiError('Akun tidak ditemukan.', HttpStatus.NOT_FOUND);
-          }
-          if (account.status !== 'connected') {
-            apiError('Hanya akun terhubung yang dapat dipilih.');
-          }
-        }
-        categoryId = category.id;
-      }
-
-      const now = new Date();
-      const nowIso = now.toISOString();
-      const occurredIso = occurred.toISOString();
-      const inserted = await client.query<TransactionRow>(
-        `INSERT INTO transactions
-           (id, user_id, account_id, counter_account_id, provider_txn_id,
-            type, category_id, description, amount, currency, occurred_at,
-            source, edited, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, 'IDR', $9,
-                 'manual', FALSE, $10, $10)
-         RETURNING *`,
-        [
-          randomUUID(),
-          userId,
-          account?.id ?? null,
-          isTransfer ? counter?.id ?? null : null,
-          input.type,
-          categoryId,
-          input.description,
-          input.amount,
-          occurredIso,
-          nowIso,
-        ],
-      );
-
-      if (isTransfer && account && counter) {
-        await client.query(
-          `UPDATE financial_accounts
-           SET balance = COALESCE(balance, 0) - $2, updated_at = NOW()
-           WHERE id = $1`,
-          [account.id, input.amount],
-        );
-        await client.query(
-          `UPDATE financial_accounts
-           SET balance = COALESCE(balance, 0) + $2, updated_at = NOW()
-           WHERE id = $1`,
-          [counter.id, input.amount],
-        );
-      } else if (account) {
-        const delta = input.type === 'income' ? input.amount : -input.amount;
-        await client.query(
-          `UPDATE financial_accounts
-           SET balance = COALESCE(balance, 0) + $2, updated_at = NOW()
-           WHERE id = $1`,
-          [account.id, delta],
-        );
-      }
-
-      return mapTransactionRow(inserted.rows[0]);
-    });
+    const transaction = await this.db.transaction((client) =>
+      createManualTransaction(
+        client,
+        userId,
+        {
+          type: input.type,
+          amount: input.amount,
+          categoryId: input.categoryId ?? null,
+          description: input.description,
+          occurredAt: new Date(input.occurredAt),
+          accountId: input.accountId ?? null,
+          counterAccountId: input.counterAccountId ?? null,
+        },
+        new Date(),
+      ),
+    );
+    await this.notifications.evaluate(userId);
+    return transaction;
   }
 
   async updateTransaction(
@@ -359,7 +255,7 @@ export class TransactionsService {
     transactionId: string,
     input: UpdateTransactionInput,
   ): Promise<Transaction> {
-    return this.db.transaction(async (client) => {
+    const transaction = await this.db.transaction(async (client) => {
       const result = await client.query<TransactionRow>(
         `SELECT * FROM transactions
          WHERE id = $1 AND user_id = $2
@@ -417,5 +313,7 @@ export class TransactionsService {
       );
       return mapTransactionRow(updated.rows[0]);
     });
+    await this.notifications.evaluate(userId);
+    return transaction;
   }
 }

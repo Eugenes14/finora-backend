@@ -24,9 +24,12 @@ import { CurrentSession, CurrentUser } from './auth.decorators';
 import { AuthGuard } from './auth.guard';
 import {
   changePasswordSchema,
+  forgotPasswordSchema,
   loginSchema,
   registerSchema,
+  resetPasswordSchema,
   updateProfileSchema,
+  verifyEmailSchema,
 } from './auth.schemas';
 import { AuthService } from './auth.service';
 
@@ -41,7 +44,7 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ) {
     const input = parseInput(registerSchema, body);
-    const { user, token } = await this.auth.register(
+    const { user, token, emailVerificationToken } = await this.auth.register(
       input,
       request.get('user-agent') ?? '',
     );
@@ -49,7 +52,12 @@ export class AuthController {
       ...sessionCookieOptions(),
       maxAge: SESSION_DURATION_MS,
     });
-    return { user };
+    return {
+      user,
+      ...(process.env.NODE_ENV !== 'production'
+        ? { emailVerificationToken }
+        : {}),
+    };
   }
 
   @Post('login')
@@ -145,5 +153,54 @@ export class AuthController {
   @UseGuards(AuthGuard)
   async auditLog(@CurrentUser() user: PublicUser) {
     return { events: await this.auth.listAuditEvents(user.id) };
+  }
+
+  @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
+  async verifyEmail(@Body() body: unknown) {
+    const input = parseInput(verifyEmailSchema, body);
+    return this.auth.verifyEmail(input.token);
+  }
+
+  @Post('resend-verification')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(AuthGuard)
+  async resendVerification(@CurrentUser() user: PublicUser) {
+    const { emailVerificationToken } = await this.auth.resendVerification(
+      user.id,
+    );
+    return {
+      message: 'Tautan verifikasi baru telah dibuat.',
+      ...(process.env.NODE_ENV !== 'production'
+        ? { emailVerificationToken }
+        : {}),
+    };
+  }
+
+  @Get('email-status')
+  @UseGuards(AuthGuard)
+  async emailStatus(@CurrentUser() user: PublicUser) {
+    return this.auth.getEmailStatus(user.id);
+  }
+
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  async forgotPassword(@Body() body: unknown) {
+    const input = parseInput(forgotPasswordSchema, body);
+    const { resetToken } = await this.auth.requestPasswordReset(input.email);
+    return {
+      message:
+        'Jika email terdaftar, instruksi pemulihan kata sandi telah dibuat.',
+      ...(resetToken && process.env.NODE_ENV !== 'production'
+        ? { resetToken }
+        : {}),
+    };
+  }
+
+  @Post('reset-password')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async resetPassword(@Body() body: unknown): Promise<void> {
+    const input = parseInput(resetPasswordSchema, body);
+    await this.auth.resetPassword(input.token, input.newPassword);
   }
 }

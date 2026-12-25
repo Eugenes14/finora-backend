@@ -94,7 +94,11 @@ export class AuthService {
   async register(
     input: RegisterInput,
     userAgent: string,
-  ): Promise<{ user: PublicUser; token: string }> {
+  ): Promise<{
+    user: PublicUser;
+    token: string;
+    emailVerificationToken: string;
+  }> {
     const email = input.email.toLowerCase();
     const passwordHash = await bcrypt.hash(input.password, 12);
     try {
@@ -112,8 +116,14 @@ export class AuthService {
           [user.id],
         );
         const session = await this.createSession(client, user.id, userAgent);
+        const emailVerificationToken =
+          await this.createEmailVerificationToken(client, user.id);
         await this.audit.write(client, user.id, 'auth.registered');
-        return { user: mapUserRow(user), token: session.token };
+        return {
+          user: mapUserRow(user),
+          token: session.token,
+          emailVerificationToken,
+        };
       });
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -298,5 +308,144 @@ export class AuthService {
       details: row.details,
       createdAt: iso(row.created_at),
     }));
+  }
+
+  private async createEmailVerificationToken(
+    client: PoolClient,
+    userId: string,
+  ): Promise<string> {
+    const token = randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    await client.query(
+      'DELETE FROM email_verification_tokens WHERE user_id = $1 AND used_at IS NULL',
+      [userId],
+    );
+    await client.query(
+      `INSERT INTO email_verification_tokens
+         (id, user_id, token_hash, expires_at)
+       VALUES ($1, $2, $3, $4)`,
+      [randomUUID(), userId, hashToken(token), expiresAt],
+    );
+    return token;
+  }
+
+  async verifyEmail(token: string): Promise<{ emailVerified: boolean }> {
+    return this.db.transaction(async (client) => {
+      const result = await client.query<{ user_id: string }>(
+        `SELECT user_id FROM email_verification_tokens
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+         FOR UPDATE`,
+        [hashToken(token)],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        apiError(
+          'Tautan verifikasi tidak valid atau sudah kedaluwarsa.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      await client.query(
+        'UPDATE email_verification_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL',
+        [row.user_id],
+      );
+      await client.query(
+        `UPDATE users
+         SET email_verified_at = COALESCE(email_verified_at, NOW()), updated_at = NOW()
+         WHERE id = $1`,
+        [row.user_id],
+      );
+      await this.audit.write(client, row.user_id, 'auth.email.verified');
+      return { emailVerified: true };
+    });
+  }
+
+  async resendVerification(
+    userId: string,
+  ): Promise<{ emailVerificationToken: string }> {
+    return this.db.transaction(async (client) => {
+      const result = await client.query<{
+        email_verified_at: Date | string | null;
+      }>(
+        'SELECT email_verified_at FROM users WHERE id = $1 FOR UPDATE',
+        [userId],
+      );
+      const row = result.rows[0];
+      if (!row) apiError('Profil tidak ditemukan.', HttpStatus.NOT_FOUND);
+      if (row.email_verified_at) {
+        apiError('Email sudah terverifikasi.', HttpStatus.BAD_REQUEST);
+      }
+      const emailVerificationToken =
+        await this.createEmailVerificationToken(client, userId);
+      return { emailVerificationToken };
+    });
+  }
+
+  async getEmailStatus(userId: string): Promise<{ emailVerified: boolean }> {
+    const result = await this.db.query<{
+      email_verified_at: Date | string | null;
+    }>('SELECT email_verified_at FROM users WHERE id = $1', [userId]);
+    const row = result.rows[0];
+    if (!row) apiError('Profil tidak ditemukan.', HttpStatus.NOT_FOUND);
+    return { emailVerified: row.email_verified_at !== null };
+  }
+
+  async requestPasswordReset(
+    emailInput: string,
+  ): Promise<{ resetToken: string | null }> {
+    const email = emailInput.toLowerCase();
+    const result = await this.db.query<{ id: string }>(
+      'SELECT id FROM users WHERE email = $1',
+      [email],
+    );
+    const user = result.rows[0];
+    if (!user) return { resetToken: null };
+    const resetToken = await this.db.transaction(async (client) => {
+      await client.query(
+        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL',
+        [user.id],
+      );
+      const token = randomBytes(32).toString('base64url');
+      const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+      await client.query(
+        `INSERT INTO password_reset_tokens
+           (id, user_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4)`,
+        [randomUUID(), user.id, hashToken(token), expiresAt],
+      );
+      await this.audit.write(client, user.id, 'auth.password.reset.requested');
+      return token;
+    });
+    return { resetToken };
+  }
+
+  async resetPassword(token: string, newPassword: string): Promise<void> {
+    const newHash = await bcrypt.hash(newPassword, 12);
+    await this.db.transaction(async (client) => {
+      const result = await client.query<{ user_id: string }>(
+        `SELECT user_id FROM password_reset_tokens
+         WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()
+         FOR UPDATE`,
+        [hashToken(token)],
+      );
+      const row = result.rows[0];
+      if (!row) {
+        apiError(
+          'Tautan pemulihan tidak valid atau sudah kedaluwarsa.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+      await client.query(
+        'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2',
+        [newHash, row.user_id],
+      );
+      await client.query(
+        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL',
+        [row.user_id],
+      );
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [
+        row.user_id,
+      ]);
+      await this.audit.write(client, row.user_id, 'auth.password.reset');
+    });
   }
 }

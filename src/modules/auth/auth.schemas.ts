@@ -95,3 +95,30 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 export type UpdatePreferencesInput = z.infer<typeof updatePreferencesSchema>;
+
+const resetTokenMessage = 'Tautan pemulihan tidak valid atau sudah kedaluwarsa.';
+
+export const verifyEmailSchema = z.object({
+  token: z
+    .string({ message: 'Token verifikasi tidak valid.' })
+    .trim()
+    .min(1, { message: 'Token verifikasi tidak valid.' })
+    .max(256, { message: 'Token verifikasi tidak valid.' }),
+});
+
+export const forgotPasswordSchema = z.object({
+  email: z
+    .string({ message: 'Format email belum sesuai.' })
+    .trim()
+    .email({ message: 'Format email belum sesuai.' })
+    .max(254, { message: 'Format email belum sesuai.' }),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z
+    .string({ message: resetTokenMessage })
+    .trim()
+    .min(1, { message: resetTokenMessage })
+    .max(256, { message: resetTokenMessage }),
+  newPassword: newPasswordField('Kata sandi baru harus 8–72 karakter.'),
+});

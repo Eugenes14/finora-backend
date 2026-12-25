@@ -31,6 +31,8 @@ export function configureApp(app: NestExpressApplication): void {
     app.use('/api/auth/register', authLimiter);
     app.use('/api/auth/login', authLimiter);
     app.use('/api/auth/password', authLimiter);
+    app.use('/api/auth/forgot-password', authLimiter);
+    app.use('/api/auth/reset-password', authLimiter);
   }
 
   app.useGlobalFilters(new ApiExceptionFilter());
