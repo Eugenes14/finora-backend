@@ -73,4 +73,10 @@ export class ProfileController {
     await this.profile.deleteAccount(user.id);
     response.clearCookie(SESSION_COOKIE, sessionCookieOptions());
   }
+
+  @Post('account/reset-demo')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async resetDemoData(@CurrentUser() user: PublicUser): Promise<void> {
+    await this.profile.resetDemoData(user.id);
+  }
 }

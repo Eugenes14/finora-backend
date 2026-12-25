@@ -90,6 +90,12 @@ export class AuthController {
     response.clearCookie(SESSION_COOKIE, sessionCookieOptions());
   }
 
+  @Get('session')
+  async session(@Req() request: Request) {
+    const token = request.cookies?.[SESSION_COOKIE] as string | undefined;
+    return { user: await this.auth.getSessionUser(token) };
+  }
+
   @Get('me')
   @UseGuards(AuthGuard)
   me(@CurrentUser() user: PublicUser) {

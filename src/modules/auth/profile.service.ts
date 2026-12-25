@@ -39,6 +39,7 @@ import {
   type UserRow,
 } from '../../common/mappers';
 import { DatabaseService } from '../../database/database.service';
+import { seedDemoDataForUser } from '../../database/seed-demo';
 import type { UpdatePreferencesInput } from './auth.schemas';
 
 @Injectable()
@@ -237,6 +238,44 @@ export class ProfileService {
       if ((deleted.rowCount ?? 0) === 0) {
         apiError('Profil tidak ditemukan.', HttpStatus.NOT_FOUND);
       }
+    });
+  }
+
+  async resetDemoData(userId: string): Promise<void> {
+    await this.db.transaction(async (client) => {
+      const user = await client.query(
+        'SELECT id FROM users WHERE id = $1',
+        [userId],
+      );
+      if ((user.rowCount ?? 0) === 0) {
+        apiError('Profil tidak ditemukan.', HttpStatus.NOT_FOUND);
+      }
+      await client.query('DELETE FROM notifications WHERE user_id = $1', [
+        userId,
+      ]);
+      await client.query('DELETE FROM reports WHERE user_id = $1', [userId]);
+      await client.query(
+        'DELETE FROM transaction_audits WHERE user_id = $1',
+        [userId],
+      );
+      await client.query('DELETE FROM bill_payments WHERE user_id = $1', [
+        userId,
+      ]);
+      await client.query('DELETE FROM recurring_bills WHERE user_id = $1', [
+        userId,
+      ]);
+      await client.query('DELETE FROM budgets WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM savings_goals WHERE user_id = $1', [
+        userId,
+      ]);
+      await client.query('DELETE FROM transactions WHERE user_id = $1', [
+        userId,
+      ]);
+      await client.query('DELETE FROM sync_logs WHERE user_id = $1', [userId]);
+      await client.query('DELETE FROM financial_accounts WHERE user_id = $1', [
+        userId,
+      ]);
+      await seedDemoDataForUser(client, userId);
     });
   }
 }

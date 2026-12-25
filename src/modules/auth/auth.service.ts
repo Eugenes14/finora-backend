@@ -310,6 +310,19 @@ export class AuthService {
     }));
   }
 
+  async getSessionUser(token: string | undefined): Promise<PublicUser | null> {
+    if (!token) return null;
+    const result = await this.db.query<UserRow>(
+      `SELECT u.id, u.display_name, u.email, u.created_at
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
+      [hashToken(token)],
+    );
+    const row = result.rows[0];
+    return row ? mapUserRow(row) : null;
+  }
+
   private async createEmailVerificationToken(
     client: PoolClient,
     userId: string,

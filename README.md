@@ -13,7 +13,9 @@ Seluruh modul fungsional FSD sudah tersedia di backend:
 - **Modul 7 — Automated Financial Reports**: snapshot laporan bulanan otomatis untuk setiap bulan yang memiliki transaksi, daftar laporan historis, detail, refresh snapshot, dan ekspor CSV.
 - **Modul 8 — Smart Notifications**: pusat notifikasi in-app dengan deduplikasi (`dedupe_key`), pemicu anggaran 80%/100%, tagihan mendekati/lewat jatuh tempo, milestone target, sinkronisasi gagal/perlu otorisasi ulang, ringkasan berkala harian/mingguan/bulanan, tandai dibaca, dan tandai semua dibaca.
 - **Verifikasi email & pemulihan kata sandi**: token verifikasi email (24 jam) dan reset kata sandi (15 menit) disimpan sebagai hash; reset kata sandi mencabut seluruh sesi.
-- **Snapshot API** (`GET /api/snapshot`) dengan bentuk data yang sama seperti `loadFinanceSnapshot` di frontend untuk memudahkan integrasi berikutnya.
+- **Snapshot API** (`GET /api/snapshot`) dengan bentuk data yang sama seperti `loadFinanceSnapshot` di frontend; frontend `finora-frontend` sudah terhubung ke seluruh endpoint ini.
+- **Akun demo**: `npm run migrate` membuat akun `dev@developer.com` / `developer` beserta data contoh lengkap, dan `POST /api/account/reset-demo` mengembalikan data contoh pengguna.
+- **Integrasi provider**: daftar provider (`GET /api/providers`), koneksi, sinkronisasi, dan disconnect sudah dipakai UI Akun; mode tetap sandbox deterministik di server.
 
 ## Prasyarat
 
@@ -105,6 +107,7 @@ Semua endpoint privat memakai cookie sesi `finora_session` (`HttpOnly`, `SameSit
 | POST | `/api/cloud-sync` | Perbarui `lastCloudSyncAt` |
 | GET | `/api/account/export` | Ekspor seluruh data pengguna (JSON) |
 | DELETE | `/api/account` | Hapus akun beserta seluruh datanya |
+| POST | `/api/account/reset-demo` | Atur ulang data keuangan ke contoh awal (profil/preferensi tetap) |
 | POST | `/api/auth/verify-email` | Verifikasi email dengan token |
 | POST | `/api/auth/resend-verification` | Buat ulang token verifikasi email |
 | GET | `/api/auth/email-status` | Status verifikasi email |
@@ -179,7 +182,7 @@ Filter `GET /api/transactions`: `search`, `type`, `accountId` (uuid/`none`/`all`
 - `helmet`, CORS dengan kredensial untuk `FRONTEND_ORIGIN`, batas body JSON 10kb, dan rate limit 10 percobaan/15 menit untuk register, login, ganti password, forgot/reset password.
 - Audit log mencatat aktivitas autentikasi, verifikasi email, reset kata sandi, perubahan profil/kata sandi, pencabutan sesi, koneksi/pemutusan akun, koreksi transaksi, dan penghapusan akun.
 - Perhitungan finansial backend memakai aturan yang sama dengan frontend: periode bulanan mengikuti timezone preferensi (BR-05), persentase kategori memakai metode sisa terbesar agar berjumlah 100%, net cash flow = pemasukan − pengeluaran, transfer internal tidak dihitung pemasukan/pengeluaran, dan notifikasi memakai `dedupe_key` unik per pemicu/periode (BR-10).
-- `shortcut: provider bank/e-wallet masih simulasi sandbox deterministik (bukan integrasi API resmi), upgrade saat provider, kredensial, dan izin resmi ditetapkan.` Data provider yang sama diberikan untuk akun yang sama sehingga sinkronisasi ulang menguji deduplikasi tanpa duplikasi transaksi (AT-02).
+- `shortcut: provider bank/e-wallet masih simulasi sandbox deterministik di server (bukan integrasi API resmi), upgrade saat provider, kredensial, dan izin resmi ditetapkan.` Data provider yang sama diberikan untuk akun yang sama sehingga sinkronisasi ulang menguji deduplikasi tanpa duplikasi transaksi (AT-02).
 - `shortcut: pengiriman email verifikasi/reset password belum terhubung ke SMTP; token hanya dikembalikan pada NODE_ENV !== production untuk pengujian.` Integrasikan penyedia email sebelum produksi.
-- `shortcut: frontend finora-frontend masih simulasi localStorage dan belum dipanggil API ini; backend menyediakan /api/snapshot dan seluruh endpoint untuk integrasi berikutnya.` Saat dihubungkan, gunakan `credentials: "include"` dan `FRONTEND_ORIGIN=http://localhost:3000`.
+- Frontend `finora-frontend` sudah terhubung ke API ini melalui `src/lib/api.ts` + `src/lib/store.ts` (snapshot `/api/snapshot`, cookie sesi `credentials: "include"`, CORS `FRONTEND_ORIGIN=http://localhost:3000`).
 - Redis belum dipakai; seluruh state (sesi, notifikasi, sinkronisasi) berjalan di PostgreSQL.
