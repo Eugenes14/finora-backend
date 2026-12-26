@@ -708,7 +708,11 @@ const CSV_CATEGORY_LABELS: Record<string, string> = {
   transfer: 'Transfer internal',
 };
 
-export function buildReportCsv(report: Report, timezone: string): string {
+export function buildReportCsv(
+  report: Report,
+  timezone: string,
+  categoryLabels: Record<string, string> = {},
+): string {
   const rows: Array<Array<string | number>> = [
     ['Laporan Keuangan Finora', report.label],
     [
@@ -727,7 +731,9 @@ export function buildReportCsv(report: Report, timezone: string): string {
     ['Kategori pengeluaran'],
     ['Kategori', 'Nominal', 'Persentase'],
     ...report.payload.categories.map((item) => [
-      CSV_CATEGORY_LABELS[item.categoryId] ?? item.categoryId,
+      categoryLabels[item.categoryId] ??
+        CSV_CATEGORY_LABELS[item.categoryId] ??
+        item.categoryId,
       item.amount,
       `${item.percentage}%`,
     ]),

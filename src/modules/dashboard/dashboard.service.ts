@@ -182,6 +182,15 @@ export class DashboardService {
     range: RangeKey,
     categoryId?: CategoryId,
   ) {
+    if (categoryId) {
+      const category = await this.db.query<{ id: string }>(
+        `SELECT id FROM categories
+         WHERE id = $1 AND type = 'expense'
+           AND (user_id IS NULL OR user_id = $2)`,
+        [categoryId, userId],
+      );
+      if (!category.rows[0]) apiError('Kategori tidak valid.');
+    }
     const timezone = await getUserTimezone(this.db, userId);
     const [accounts, transactions] = await Promise.all([
       this.loadAccounts(userId),

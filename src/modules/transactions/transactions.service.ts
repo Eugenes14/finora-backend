@@ -195,6 +195,14 @@ export class TransactionsService {
     limit: number;
     offset: number;
   }> {
+    if (filters.categoryId) {
+      const ownedCategory = await this.db.query<{ id: string }>(
+        `SELECT id FROM categories
+         WHERE id = $1 AND (user_id IS NULL OR user_id = $2)`,
+        [filters.categoryId, userId],
+      );
+      if (!ownedCategory.rows[0]) apiError('Kategori tidak valid.');
+    }
     const params: unknown[] = [userId];
     const where: string[] = ['t.user_id = $1'];
 

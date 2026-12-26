@@ -28,16 +28,6 @@ import {
 } from './transactions.service';
 
 const TX_TYPES: TxType[] = ['income', 'expense', 'transfer'];
-const CATEGORY_IDS: CategoryId[] = [
-  'food',
-  'transport',
-  'shopping',
-  'others',
-  'salary',
-  'freelance',
-  'income_other',
-  'transfer',
-];
 
 function singleQuery(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -81,9 +71,7 @@ function parseListFilters(
 
   const categoryId = singleQuery(query.categoryId);
   if (categoryId && categoryId !== 'all') {
-    if (!CATEGORY_IDS.includes(categoryId as CategoryId)) {
-      apiError('Kategori tidak valid.');
-    }
+    if (categoryId.length > 32) apiError('Kategori tidak valid.');
     filters.categoryId = categoryId as CategoryId;
   }
 

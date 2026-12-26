@@ -111,6 +111,11 @@ export class GoalsService {
     const now = new Date();
     const updated = await this.db.transaction(async (client) => {
       const row = await this.findGoal(client, userId, goalId);
+      if (input.targetAmount < Number(row.current_amount)) {
+        apiError(
+          'Nominal target tidak boleh lebih kecil dari progres terkumpul.',
+        );
+      }
       const targetDate = this.resolveTargetDate(
         input.targetDate,
         timezone,
@@ -147,6 +152,11 @@ export class GoalsService {
       const row = await this.findGoal(client, userId, goalId);
       if (row.status !== 'active') {
         apiError('Progres hanya dapat ditambah untuk target yang masih aktif.');
+      }
+      const remaining =
+        Number(row.target_amount) - Number(row.current_amount);
+      if (amount > remaining) {
+        apiError('Progres target tidak boleh melebihi 100%.');
       }
       const result = await client.query<SavingsGoalRow>(
         `UPDATE savings_goals

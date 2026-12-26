@@ -439,6 +439,22 @@ describe('Finora API — email, scheduler, kategori kustom (e2e)', () => {
       ).reduce((sum, item) => sum + item.percentage, 0),
     ).toBe(100);
 
+    const customDrilldown = await agent
+      .get(`/api/analytics?range=1M&categoryId=${custom.id}`)
+      .expect(200);
+    expect(customDrilldown.body.drilldown).toMatchObject({
+      categoryId: custom.id,
+      amount: 50_000,
+      percentage: 100,
+    });
+    expect(customDrilldown.body.drilldown.transactions).toHaveLength(1);
+
+    const customTransactions = await agent
+      .get(`/api/transactions?categoryId=${custom.id}`)
+      .expect(200);
+    expect(customTransactions.body.total).toBe(1);
+    expect(customTransactions.body.transactions[0].categoryId).toBe(custom.id);
+
     const typeChangeBlocked = await agent
       .patch(`/api/categories/${custom.id}`)
       .send({ type: 'income' })
@@ -573,7 +589,28 @@ describe('Finora API — email, scheduler, kategori kustom (e2e)', () => {
           .sort(),
       ).toEqual(['Gaji Sandbox HTTP', 'Transaksi Sandbox HTTP']);
 
-      await agent.post(`/api/accounts/${bcaId}/sync`).expect(200);
+      feedPayload.balance = 5_250_000;
+      feedPayload.transactions.push({
+        providerTxnId: 'http-feed-3',
+        type: 'expense',
+        categoryId: 'transport',
+        description: 'Transaksi Sandbox Baru',
+        amount: 77_000,
+        occurredAt,
+      });
+      const synced = await agent
+        .post(`/api/accounts/${bcaId}/sync`)
+        .expect(200);
+      expect(synced.body.log).toMatchObject({
+        status: 'success',
+        recordsReceived: 3,
+        recordsImported: 1,
+        recordsSkipped: 2,
+      });
+      expect(synced.body.account).toMatchObject({
+        status: 'connected',
+        balance: 5_250_000,
+      });
       const bcaSyncLogs = await agent
         .get(`/api/sync-logs?accountId=${bcaId}`)
         .expect(200);
@@ -582,6 +619,24 @@ describe('Finora API — email, scheduler, kategori kustom (e2e)', () => {
           (log) => log.status === 'success',
         ),
       ).toBe(true);
+      const bcaTxAfterSync = await agent
+        .get(`/api/transactions?accountId=${bcaId}`)
+        .expect(200);
+      expect(bcaTxAfterSync.body.total).toBe(3);
+
+      const syncedAgain = await agent
+        .post(`/api/accounts/${bcaId}/sync`)
+        .expect(200);
+      expect(syncedAgain.body.log).toMatchObject({
+        status: 'success',
+        recordsReceived: 3,
+        recordsImported: 0,
+        recordsSkipped: 3,
+      });
+      const bcaTxAfterRepeat = await agent
+        .get(`/api/transactions?accountId=${bcaId}`)
+        .expect(200);
+      expect(bcaTxAfterRepeat.body.total).toBe(3);
 
       expect(requests.length).toBeGreaterThanOrEqual(3);
       expect(requests.some((request) => request.url === '/sandbox/authorize')).toBe(true);

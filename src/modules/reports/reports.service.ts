@@ -217,8 +217,16 @@ export class ReportsService {
     const timezone = await getUserTimezone(this.db, userId);
     const report = await this.getReport(userId, reportId);
     const monthKey = monthKeyInTimezone(report.periodStart, timezone);
+    const categoryRows = await this.db.query<{ id: string; name: string }>(
+      `SELECT id, name FROM categories
+       WHERE is_system = TRUE OR user_id = $1`,
+      [userId],
+    );
+    const categoryLabels = Object.fromEntries(
+      categoryRows.rows.map((row) => [row.id, row.name]),
+    );
     return {
-      csv: `\uFEFF${buildReportCsv(report, timezone)}`,
+      csv: `\uFEFF${buildReportCsv(report, timezone, categoryLabels)}`,
       filename: `finora-laporan-${monthKey}.csv`,
     };
   }

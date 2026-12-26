@@ -6,11 +6,7 @@ import {
 } from '@nestjs/common';
 import type { CategoryId, PublicUser } from '../../common/contracts';
 import { apiError } from '../../common/errors';
-import {
-  EXPENSE_CATEGORY_IDS,
-  RANGE_KEYS,
-  type RangeKey,
-} from '../../common/finance';
+import { RANGE_KEYS, type RangeKey } from '../../common/finance';
 import { CurrentUser } from '../auth/auth.decorators';
 import { AuthGuard } from '../auth/auth.guard';
 import { DashboardService } from './dashboard.service';
@@ -46,9 +42,7 @@ export class DashboardController {
     let categoryId: CategoryId | undefined;
     if (typeof categoryQuery === 'string' && categoryQuery.trim() !== '') {
       const trimmed = categoryQuery.trim();
-      if (!EXPENSE_CATEGORY_IDS.includes(trimmed as CategoryId)) {
-        apiError('Kategori tidak valid.');
-      }
+      if (trimmed.length > 32) apiError('Kategori tidak valid.');
       categoryId = trimmed as CategoryId;
     }
     return this.dashboard.getAnalytics(user.id, range, categoryId);

@@ -93,86 +93,90 @@ export class AccountsService {
     return account;
   }
 
+  private async importFeedItems(
+    client: PoolClient,
+    userId: string,
+    accountId: string,
+    items: Awaited<ReturnType<ProviderGatewayService['fetchFeed']>>['items'],
+  ): Promise<number> {
+    let imported = 0;
+    for (const item of items) {
+      const inserted = await client.query(
+        `INSERT INTO transactions
+           (id, user_id, account_id, provider_txn_id, type, category_id,
+            description, amount, currency, occurred_at, source, edited,
+            created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'IDR', $9, 'provider', FALSE, $9, $9)
+         ON CONFLICT (account_id, provider_txn_id) DO NOTHING`,
+        [
+          randomUUID(),
+          userId,
+          accountId,
+          item.providerTxnId,
+          item.type,
+          item.categoryId,
+          item.description,
+          item.amount,
+          item.occurredAt,
+        ],
+      );
+      imported += inserted.rowCount ?? 0;
+    }
+    return imported;
+  }
+
   async completeConnection(
     userId: string,
     accountId: string,
   ): Promise<Account> {
     try {
       const accountResult = await this.db.transaction(async (client) => {
-      const account = await this.lockAccount(client, userId, accountId);
-      if (account.status === 'connected' && account.balance !== null) {
-        return mapAccountRow(account);
-      }
-
-      const now = new Date();
-      const feed = await this.gateway.fetchFeed(account, 'authorize', now);
-      const existingResult = await client.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count
-         FROM transactions
-         WHERE user_id = $1 AND account_id = $2 AND provider_txn_id IS NOT NULL`,
-        [userId, account.id],
-      );
-      const existingCount = Number(existingResult.rows[0]?.count ?? 0);
-
-      let received = existingCount;
-      let imported = 0;
-      if (existingCount === 0) {
-        for (const item of feed.items) {
-          const inserted = await client.query(
-            `INSERT INTO transactions
-               (id, user_id, account_id, provider_txn_id, type, category_id,
-                description, amount, currency, occurred_at, source, edited,
-                created_at, updated_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'IDR', $9, 'provider', FALSE, $9, $9)
-             ON CONFLICT (account_id, provider_txn_id) DO NOTHING`,
-            [
-              randomUUID(),
-              userId,
-              account.id,
-              item.providerTxnId,
-              item.type,
-              item.categoryId,
-              item.description,
-              item.amount,
-              item.occurredAt,
-            ],
-          );
-          imported += inserted.rowCount ?? 0;
+        const account = await this.lockAccount(client, userId, accountId);
+        if (account.status === 'connected' && account.balance !== null) {
+          return mapAccountRow(account);
         }
-        received = feed.items.length;
-      }
-      const skipped = Math.max(0, received - imported);
 
-      const updatedResult = await client.query<AccountRow>(
-        `UPDATE financial_accounts
-         SET status = 'connected', balance = $2, last_synced_at = $3, updated_at = $3
-         WHERE id = $1
-         RETURNING *`,
-        [account.id, feed.balance, now],
-      );
-
-      const startedAt = new Date(now.getTime() - 2_000);
-      await client.query(
-        `INSERT INTO sync_logs
-           (id, user_id, account_id, started_at, finished_at, status,
-            records_received, records_imported, records_skipped, error_message)
-         VALUES ($1, $2, $3, $4, $5, 'success', $6, $7, $8, NULL)`,
-        [
-          randomUUID(),
+        const now = new Date();
+        const feed = await this.gateway.fetchFeed(account, 'authorize', now);
+        const received = feed.items.length;
+        const imported = await this.importFeedItems(
+          client,
           userId,
           account.id,
-          startedAt,
-          now,
-          received,
-          imported,
-          skipped,
-        ],
-      );
-      await this.audit.write(client, userId, 'account.connected', {
-        account_id: account.id,
-        provider: account.provider,
-      });
-      return mapAccountRow(updatedResult.rows[0]);
+          feed.items,
+        );
+        const skipped = Math.max(0, received - imported);
+
+        const updatedResult = await client.query<AccountRow>(
+          `UPDATE financial_accounts
+           SET status = 'connected', balance = $2, last_synced_at = $3, updated_at = $3
+           WHERE id = $1
+           RETURNING *`,
+          [account.id, feed.balance, now],
+        );
+
+        const startedAt = new Date(now.getTime() - 2_000);
+        await client.query(
+          `INSERT INTO sync_logs
+             (id, user_id, account_id, started_at, finished_at, status,
+              records_received, records_imported, records_skipped, error_message)
+           VALUES ($1, $2, $3, $4, $5, 'success', $6, $7, $8, NULL)`,
+          [
+            randomUUID(),
+            userId,
+            account.id,
+            startedAt,
+            now,
+            received,
+            imported,
+            skipped,
+          ],
+        );
+        await this.audit.write(client, userId, 'account.connected', {
+          account_id: account.id,
+          provider: account.provider,
+        });
+        return mapAccountRow(updatedResult.rows[0]);
       });
       await this.notifications.evaluate(userId);
       return accountResult;
@@ -188,7 +192,7 @@ export class AccountsService {
           const now = new Date();
           await client.query(
             `UPDATE financial_accounts
-             SET status = 'error', balance = NULL, last_synced_at = NULL, updated_at = $2
+             SET status = 'error', updated_at = $2
              WHERE id = $1`,
             [account.id, now],
           );
@@ -295,24 +299,24 @@ export class AccountsService {
         log: mapSyncLogRow(failedLog),
       };
     }
-    const countResult = await client.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count
-       FROM transactions
-       WHERE user_id = $1 AND account_id = $2 AND provider_txn_id IS NOT NULL`,
-      [account.user_id, account.id],
+    const syncedAt = new Date();
+    const imported = await this.importFeedItems(
+      client,
+      account.user_id,
+      account.id,
+      feed.items,
     );
-    const existing = Number(countResult.rows[0]?.count ?? 0);
-    const finishedAt = new Date();
+    const received = feed.items.length;
     const logRow: SyncLogRow = {
       id: randomUUID(),
       user_id: account.user_id,
       account_id: account.id,
       started_at: startedAt,
-      finished_at: finishedAt,
+      finished_at: syncedAt,
       status: 'success',
-      records_received: feed.items.length,
-      records_imported: 0,
-      records_skipped: existing,
+      records_received: received,
+      records_imported: imported,
+      records_skipped: Math.max(0, received - imported),
       error_message: null,
     };
     await client.query(
@@ -335,10 +339,10 @@ export class AccountsService {
     );
     const updatedResult = await client.query<AccountRow>(
       `UPDATE financial_accounts
-       SET last_synced_at = $2, updated_at = $2
+       SET balance = $2, last_synced_at = $3, updated_at = $3
        WHERE id = $1
        RETURNING *`,
-      [account.id, now],
+      [account.id, feed.balance, syncedAt],
     );
     return {
       account: updatedResult.rows[0],

@@ -102,6 +102,24 @@ export class BillsService {
     return account.id;
   }
 
+  private advanceNextDue(
+    currentDueAt: Date | string,
+    frequency: RecurringBill['frequency'],
+    timezone: string,
+    notBeforeDateKey: string,
+  ): string {
+    let next = advanceDueDate(currentDueAt, frequency, timezone);
+    let guard = 0;
+    while (
+      dateKeyInTimezone(next, timezone) <= notBeforeDateKey &&
+      guard < 600
+    ) {
+      next = advanceDueDate(next, frequency, timezone);
+      guard += 1;
+    }
+    return next.toISOString();
+  }
+
   private resolveNextDueAt(value: string, timezone: string): string {
     if (isDateKey(value)) {
       return localDateKeyToUtc(value, 9, 0, timezone).toISOString();
@@ -259,11 +277,12 @@ export class BillsService {
         ],
       );
 
-      const nextDueAt = advanceDueDate(
+      const nextDueAt = this.advanceNextDue(
         bill.next_due_at,
         bill.frequency,
         timezone,
-      ).toISOString();
+        todayKey,
+      );
       const updatedBill = await client.query<RecurringBillRow>(
         `UPDATE recurring_bills
          SET next_due_at = $2, updated_at = $3
@@ -287,16 +306,18 @@ export class BillsService {
     billId: string,
   ): Promise<RecurringBill> {
     const timezone = await getUserTimezone(this.db, userId);
+    const todayKey = dateKeyInTimezone(new Date(), timezone);
     const row = await this.db.transaction(async (client) => {
       const bill = await this.findBill(client, userId, billId);
       if (bill.status !== 'active') {
         apiError('Hanya tagihan aktif yang dapat dilewati periodenya.');
       }
-      const nextDueAt = advanceDueDate(
+      const nextDueAt = this.advanceNextDue(
         bill.next_due_at,
         bill.frequency,
         timezone,
-      ).toISOString();
+        todayKey,
+      );
       const result = await client.query<RecurringBillRow>(
         `UPDATE recurring_bills
          SET next_due_at = $2, updated_at = NOW()

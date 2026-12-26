@@ -607,6 +607,11 @@ describe('Finora API — modul lanjutan (e2e)', () => {
         .send({ amount })
         .expect(status);
 
+    const overProgress = await addProgress(goal.id, 1_000_001, 400);
+    expect(overProgress.body).toEqual({
+      error: 'Progres target tidak boleh melebihi 100%.',
+    });
+
     const p25 = await addProgress(goal.id, 250_000);
     expect(p25.body.goal.currentAmount).toBe(250_000);
     const notify25 = await agent.get('/api/notifications').expect(200);
@@ -660,6 +665,19 @@ describe('Finora API — modul lanjutan (e2e)', () => {
         (n) => n.type === 'goal',
       ),
     ).toHaveLength(4);
+
+    const targetBelowProgress = await agent
+      .patch(`/api/goals/${goal.id}`)
+      .send({
+        name: 'Dana darurat',
+        targetAmount: 500_000,
+        targetDate: null,
+        icon: 'shield',
+      })
+      .expect(400);
+    expect(targetBelowProgress.body).toEqual({
+      error: 'Nominal target tidak boleh lebih kecil dari progres terkumpul.',
+    });
 
     for (const amount of [0, -10, 10.5]) {
       const response = await addProgress(goal.id, amount, 400);
@@ -1012,6 +1030,45 @@ describe('Finora API — modul lanjutan (e2e)', () => {
       (afterEnableReminder.body.notifications as Array<{ title: string }>).some(
         (n) => n.title.includes('Tagihan Tanpa Pengingat'),
       ),
+    ).toBe(true);
+
+    const overdueMonthly = await agent
+      .post('/api/bills')
+      .send({
+        name: 'Tagihan Terlambat Bulanan',
+        amount: 25_000,
+        categoryId: 'others',
+        frequency: 'monthly',
+        nextDueAt: shiftMonthKeyClamped(today, -2),
+        accountId: null,
+        reminderEnabled: false,
+      })
+      .expect(201);
+    const paidOverdue = await agent
+      .post(`/api/bills/${overdueMonthly.body.bill.id}/pay`)
+      .send({ paidOn: today, createTransaction: false })
+      .expect(200);
+    expect(dateKeyInJakarta(paidOverdue.body.bill.nextDueAt) > today).toBe(
+      true,
+    );
+
+    const overdueWeekly = await agent
+      .post('/api/bills')
+      .send({
+        name: 'Tagihan Terlambat Mingguan',
+        amount: 15_000,
+        categoryId: 'others',
+        frequency: 'weekly',
+        nextDueAt: shiftDateKey(today, -10),
+        accountId: null,
+        reminderEnabled: false,
+      })
+      .expect(201);
+    const skippedOverdue = await agent
+      .post(`/api/bills/${overdueWeekly.body.bill.id}/skip`)
+      .expect(200);
+    expect(
+      dateKeyInJakarta(skippedOverdue.body.bill.nextDueAt) > today,
     ).toBe(true);
 
     const other = makeAgent();

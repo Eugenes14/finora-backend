@@ -7,11 +7,11 @@ Skema database, migration, dan seeder dikelola sepenuhnya dengan **Prisma** (`pr
 Seluruh modul fungsional FSD sudah tersedia di backend:
 
 - **Modul 1 — Akun & Profil**: registrasi, login, logout, profil (`GET/PATCH /api/auth/me`), ganti kata sandi (mencabut sesi lain), daftar/cabut sesi aktif, audit log keamanan, preferensi (zona waktu, tema, notifikasi, ringkasan, pengingat tagihan), cloud sync timestamp, ekspor data JSON, dan hapus akun.
-- **Modul 2 — Multi-Akun & Transaksi**: daftar provider, koneksi akun (simulasi sandbox `pending → connected / needs_reauth / error / disconnected`), sinkronisasi idempoten dengan deduplikasi `provider_txn_id`, riwayat sinkronisasi, reauthorize, disconnect, transaksi manual (income/expense/transfer internal) yang menyesuaikan saldo akun, daftar/detail/filter/paginasi transaksi, serta koreksi kategori/deskripsi dengan jejak audit.
+- **Modul 2 — Multi-Akun & Transaksi**: daftar provider, koneksi akun (simulasi sandbox `pending → connected / needs_reauth / error / disconnected`), sinkronisasi idempoten yang benar-benar mengambil data baru, menduplikasi `provider_txn_id`, mengimpor transaksi baru, memperbarui saldo, dan mencatat riwayat sinkronisasi, reauthorize, disconnect, transaksi manual (income/expense/transfer internal) yang menyesuaikan saldo akun, daftar/detail/filter/paginasi transaksi (termasuk kategori kustom), serta koreksi kategori/deskripsi dengan jejak audit.
 - **Modul 3 — Smart Budgeting**: buat/ubah budget bulanan per kategori atau total, batas anggaran, status aktif/nonaktif, pemakaian (`spent`, `remaining`, `percent`), riwayat semua periode, dan pencegahan duplikat periode+kategori.
-- **Modul 4 — Savings Goals**: target tabungan dengan ikon, tenggat opsional, progres manual, milestone notifikasi 25%/50%/75%/100%, ubah target, serta status `active/achieved/cancelled`.
-- **Modul 5 — Recurring Bills**: tagihan berulang mingguan/bulanan/tahunan, pengingat H- hari sesuai preferensi, tandai dibayar (opsional membuat transaksi pengeluaran + menyesuaikan saldo), lewati periode, nonaktif/arsip, dan riwayat pembayaran.
-- **Modul 6 — Dashboard & Analytics**: total balance akun `connected`, pemasukan/pengeluaran bulanan + perbandingan periode sebelumnya, tren saldo 1M/3M/6M/1Y, arus kas per bucket, komposisi kategori dengan pembulatan sisa terbesar (total 100%), transaksi terbaru, filter periode, dan drill-down transaksi per kategori.
+- **Modul 4 — Savings Goals**: target tabungan dengan ikon, tenggat opsional, progres manual yang dibatasi tidak melebihi 100% target, milestone notifikasi 25%/50%/75%/100%, ubah target (tidak di bawah progres terkumpul), serta status `active/achieved/cancelled`.
+- **Modul 5 — Recurring Bills**: tagihan berulang mingguan/bulanan/tahunan, pengingat H- hari sesuai preferensi, tandai dibayar (opsional membuat transaksi pengeluaran + menyesuaikan saldo) dengan jatuh tempo berikutnya selalu di masa depan, lewati periode, nonaktif/arsip, dan riwayat pembayaran.
+- **Modul 6 — Dashboard & Analytics**: total balance akun `connected`, pemasukan/pengeluaran bulanan + perbandingan periode sebelumnya, tren saldo 1M/3M/6M/1Y, arus kas per bucket, komposisi kategori (sistem + kustom) dengan pembulatan sisa terbesar (total 100%), transaksi terbaru, filter periode, dan drill-down transaksi per kategori kustom.
 - **Modul 7 — Automated Financial Reports**: snapshot laporan bulanan otomatis untuk setiap bulan yang memiliki transaksi, daftar laporan historis, detail, refresh snapshot, dan ekspor CSV.
 - **Modul 8 — Smart Notifications**: pusat notifikasi in-app dengan deduplikasi (`dedupe_key`), pemicu anggaran 80%/100%, tagihan mendekati/lewat jatuh tempo, milestone target, sinkronisasi gagal/perlu otorisasi ulang, ringkasan berkala harian/mingguan/bulanan, tandai dibaca, dan tandai semua dibaca.
 - **Verifikasi email & pemulihan kata sandi**: token verifikasi email (24 jam) dan reset kata sandi (15 menit) disimpan sebagai hash; reset kata sandi mencabut seluruh sesi.
@@ -186,7 +186,7 @@ Catatan verifikasi/reset: pada `NODE_ENV !== 'production'`, respons register/res
 | POST | `/api/transactions` | Catat transaksi manual / transfer internal |
 | PATCH | `/api/transactions/:transactionId` | Koreksi kategori/deskripsi (tercatat audit) |
 
-Filter `GET /api/transactions`: `search`, `type`, `accountId` (uuid/`none`/`all`), `categoryId`, `from`, `to` (`YYYY-MM-DD`), `minAmount`, `maxAmount`, `limit` (1–100, default 20), `offset`. Batas tanggal mengikuti zona waktu preferensi pengguna (BR-05).
+Filter `GET /api/transactions`: `search`, `type`, `accountId` (uuid/`none`/`all`), `categoryId` (sistem atau kategori kustom milik pengguna), `from`, `to` (`YYYY-MM-DD`), `minAmount`, `maxAmount`, `limit` (1–100, default 20), `offset`. Batas tanggal mengikuti zona waktu preferensi pengguna (BR-05).
 
 ### Budgets, Goals, Bills
 
